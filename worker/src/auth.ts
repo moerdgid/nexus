@@ -9,6 +9,8 @@ export type Env = {
   BETTER_AUTH_URL?: string
   ALLOW_SIGNUP?: string
   ADMIN_EMAIL?: string
+  ICLOUD_EMAIL?: string
+  ICLOUD_APP_PASSWORD?: string
 }
 
 export function createAuth(env: Env, origin: string) {

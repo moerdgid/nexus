@@ -3,6 +3,7 @@ import { drizzle } from 'drizzle-orm/d1'
 import { and, asc, eq, sql } from 'drizzle-orm'
 import { categories, bookmarks, users } from './db/schema'
 import { createAuth, type Env } from './auth'
+import { getICloudEvents } from './icloud'
 
 const app = new Hono<{ Bindings: Env }>()
 
@@ -40,6 +41,25 @@ app.get('/api/status', async (c) => {
   const db = drizzle(c.env.DB)
   const result = await db.get<{ value: number }>(sql`SELECT 1 AS value`)
   return c.json({ application: 'Nexus', status: 'online', database: result?.value === 1 ? 'connected' : 'error' })
+})
+
+app.get('/api/calendar/events', async (c) => {
+  const person = await identity(c)
+  if (!person) return c.json({ error: 'Unauthorized' }, 401)
+  if (!c.env.ADMIN_EMAIL || person.email.toLowerCase() !== c.env.ADMIN_EMAIL.toLowerCase()) return c.json({ error: 'Calendar access is restricted' }, 403)
+  if (!c.env.ICLOUD_EMAIL || !c.env.ICLOUD_APP_PASSWORD) return c.json({ error: 'iCloud credentials are not configured' }, 503)
+  const from = new Date(c.req.query('from') || '')
+  const to = new Date(c.req.query('to') || '')
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || to <= from || to.getTime() - from.getTime() > 1000 * 60 * 60 * 24 * 65)
+    return c.json({ error: 'Supply a valid date range of up to 65 days' }, 400)
+  try {
+    const events = await getICloudEvents(c.env.ICLOUD_EMAIL, c.env.ICLOUD_APP_PASSWORD, from, to)
+    c.header('Cache-Control', 'private, no-store')
+    return c.json({ events })
+  } catch (error) {
+    console.error('iCloud calendar sync failed:', error instanceof Error ? error.message : 'Unknown error')
+    return c.json({ error: 'Unable to sync iCloud Calendar. Check your credentials and connection.' }, 502)
+  }
 })
 
 app.get('/api/links', async (c) => {

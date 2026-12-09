@@ -27,3 +27,5 @@
 .calendar-now-line {position:absolute;left:0;right:0;height:2px;background:#d47762;z-index:3;pointer-events:none}
 .calendar-now-line::before {content:'';position:absolute;left:-4px;top:-4px;width:10px;height:10px;background:#d47762;border-radius:50%}
 @media(max-width:650px){.calendar-time-scroll{max-height:65vh}.calendar-time-grid{min-width:770px}}
+
+.calendar-sync-error { padding: 12px 16px; border: 1px solid var(--terracotta); color: var(--text-h); border-radius: 8px; margin-bottom: 12px; }
