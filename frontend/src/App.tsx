@@ -5,7 +5,8 @@ import LinkCategory from './components/LinkCategory.tsx'
 import Sidebar from './components/Sidebar.tsx'
 import Login from './components/Login.tsx'
 import BookmarkManager from './components/BookmarkManager.tsx'
-import type { BookmarkCategory } from './types/bookmarks'
+import Calendar from './components/Calendar.tsx'
+import type { BookmarkCategory } from './types/bookmarks.ts'
 
 type UserProfile = { id: string; email: string; displayName: string | null; isAdministrator: boolean }
 
@@ -55,7 +56,7 @@ function App() {
 
   const linkCount = bookmarkCategories.reduce((total, category) => total + category.links.length, 0)
   const isManaging = activePage === 'Bookmarks'
-  const pageTitle = isManaging ? 'Manage bookmarks' : activePage === 'Home' ? 'Your bookmarks, all in one place.' : activePage
+  const pageTitle = isManaging ? 'Manage bookmarks' : activePage === 'Home' ? 'Nexus' : activePage
   const pageDescription = isManaging
     ? 'Add, edit, and organize your links.'
     : activePage === 'Home'
@@ -81,7 +82,7 @@ function App() {
         <div className="app-body">
           <Sidebar activePage={activePage} onPageChange={setActivePage} />
           <main className="main-content">
-            <section className="hero" aria-labelledby="page-title">
+            {activePage !== 'Calendar' && <section className="hero" aria-labelledby="page-title">
               <div className="hero-copy">
                 <div className="eyebrow">YOUR WORKSPACE</div>
                 <h1 id="page-title">{pageTitle}</h1>
@@ -97,12 +98,12 @@ function App() {
                 <div className="summary-stat"><strong>{bookmarkCategories.length}</strong><span>{bookmarkCategories.length === 1 ? 'Category' : 'Categories'}</span></div>
                 <div className="summary-stat"><strong>{linkCount}</strong><span>{linkCount === 1 ? 'Saved link' : 'Saved links'}</span></div>
               </div>
-            </section>
-            <div className="section-bar">
+            </section>}
+            {activePage !== 'Calendar' && <div className="section-bar">
               <div className="section-bar-title"><span>{isManaging ? 'Edit your bookmarks' : activePage === 'Home' ? 'Saved bookmarks' : activePage}</span></div>
               <span className="section-meta">{bookmarkCategories.length} categories <span className="meta-separator">·</span> {linkCount} links</span>
-            </div>
-            {isManaging ? <BookmarkManager categories={bookmarkCategories} onChanged={loadBookmarks} /> : activePage === 'Home' ? <>
+            </div>}
+            {activePage === 'Calendar' ? <Calendar /> : isManaging ? <BookmarkManager categories={bookmarkCategories} onChanged={loadBookmarks} /> : activePage === 'Home' ? <>
               {bookmarkError && <p className="inline-error" role="alert">{bookmarkError}</p>}
               {bookmarkCategories.length ? <div className="category-grid">{bookmarkCategories.map((category, index) => <LinkCategory key={category.id} title={category.name} links={category.links} index={index + 1} />)}</div> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Start your collection</h2><p>Build your directory by adding a category and a few favorite links.</p><button className="text-action" onClick={() => setActivePage('Bookmarks')}>Create your first category <ArrowUpRight size={16} /></button></div>}
             </> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Coming soon</h2><p>This part of Nexus is reserved for a future update. Your bookmarks are waiting on Home.</p><button className="text-action" onClick={() => setActivePage('Home')}>Back to Home <ArrowUpRight size={16} /></button></div>}

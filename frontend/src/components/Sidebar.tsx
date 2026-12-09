@@ -1,7 +1,8 @@
-import { House, ListTodo, Plug, Server } from 'lucide-react'
+import { House, CalendarDays, ListTodo, Plug, Server } from 'lucide-react'
 
 const pages = [
   { name: 'Home', icon: House },
+  { name: 'Calendar', icon: CalendarDays },
   { name: 'Projects', icon: ListTodo },
   { name: 'Services', icon: Plug },
   { name: 'Fulcrum', icon: Server },
