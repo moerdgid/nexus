@@ -5,8 +5,8 @@ const icons = { code: Code2, layers: Layers, clapperboard: Clapperboard,
   playcircle: PlayCircle, github: GitBranch, link: LinkIcon, globe: Globe,
   music: Music, folder: Folder }
 
-export default function LinkCategory({ title, links, index }: { title: string; links: Bookmark[]; index: number }) {
-  return <section className="link-category">
+export default function LinkCategory({ title, links }: { title: string; links: Bookmark[]; index: number }) {
+    return <section className="link-category">
     <div className="category-header"><span className="category-number">{title === '' ? 'Bookmarks' : 'COLLECTION'}</span><span className="category-count">{links.length} {links.length === 1 ? 'link' : 'links'}</span></div>
     <h2>{title}</h2>
     <div className="category-links">{links.length ? links.map(link => {
