@@ -104,6 +104,71 @@ app.get('/api/calendar/events', async c => {
   }
 })
 
+// A second, explicitly authorized iCloud connection for a household display.
+// Only the signed-in Nexus account that saved it can retrieve its events.
+app.get('/api/home-calendar/connection', async c => {
+  const person = await identity(c)
+  if (!person) return c.json({error:'Unauthorized'},401)
+  const row = await c.env.DB.prepare('SELECT email FROM household_calendar_connections WHERE user_id = ?').bind(person.id).first<{email:string}>()
+  return c.json({connected:!!row,email:row?.email ?? null})
+})
+app.post('/api/home-calendar/connection', async c => {
+  const person = await identity(c)
+  if (!person) return c.json({error:'Unauthorized'},401)
+  if (!c.env.CALENDAR_ENCRYPTION_KEY) return c.json({error:'Calendar encryption key not configured'},503)
+  const body = await c.req.json().catch(()=>null) as {email?:unknown;password?:unknown}|null
+  const email = typeof body?.email === 'string' ? body.email.trim() : ''
+  const password = typeof body?.password === 'string' ? body.password : ''
+  if (!email || email.length > 254 || !email.includes('@') || !password || password.length > 256) return c.json({error:'Invalid iCloud credentials'},400)
+  try { await getICloudEvents(email,password,new Date(),new Date(Date.now()+86400000)) }
+  catch { return c.json({error:'Could not verify iCloud connection'},400) }
+  const encrypted = await encryptCalendarPassword(password,c.env.CALENDAR_ENCRYPTION_KEY)
+  await c.env.DB.prepare('INSERT INTO household_calendar_connections (user_id,email,encrypted_password) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email, encrypted_password=excluded.encrypted_password').bind(person.id,email,encrypted).run()
+  return c.json({connected:true,email})
+})
+app.delete('/api/home-calendar/connection', async c => {
+  const person = await identity(c)
+  if (!person) return c.json({error:'Unauthorized'},401)
+  await c.env.DB.prepare('DELETE FROM household_calendar_connections WHERE user_id = ?').bind(person.id).run()
+  return c.json({disconnected:true})
+})
+app.get('/api/home-calendar/events', async c => {
+  const person = await identity(c)
+  if (!person) return c.json({error:'Unauthorized'},401)
+  const from = new Date(c.req.query('from') || '')
+  const to = new Date(c.req.query('to') || '')
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || to <= from || to.getTime()-from.getTime()>65*86400000)
+    return c.json({error:'Supply a valid date range of up to 65 days'},400)
+  c.header('Cache-Control','private, no-store')
+  try {
+    const [own, other] = await Promise.all([
+      calendarConnection(c,person.id),
+      c.env.DB.prepare('SELECT email,encrypted_password FROM household_calendar_connections WHERE user_id = ?').bind(person.id).first<{email:string;encrypted_password:string}>()
+    ])
+    const connections = [
+      own && {owner:'gideon',email:own.email,password:own.password},
+      other && {owner:'maggie',email:other.email,password:await decryptCalendarPassword(other.encrypted_password,c.env.CALENDAR_ENCRYPTION_KEY)}
+    ].filter((x): x is {owner:string;email:string;password:string} => !!x)
+    const results = await Promise.allSettled(connections.map(async connection => ({
+      owner:connection.owner,
+      ...await getICloudEvents(connection.email,connection.password,from,to)
+    })))
+    const events: Array<ReturnType<typeof getICloudEvents> extends Promise<infer R> ? R['events'][number] & {owner:string} : never> = []
+    const calendars: {id:string;name:string;owner:string}[] = []
+    const errors:string[] = []
+    results.forEach((result,index) => {
+      if (result.status==='rejected') {errors.push(connections[index].owner);return}
+      const {owner} = result.value
+      events.push(...result.value.events.map(event=>({...event,id:`${owner}:${event.id}`,calendarId:`${owner}:${event.calendarId}`,owner})))
+      calendars.push(...result.value.calendars.map(calendar=>({...calendar,id:`${owner}:${calendar.id}`,owner})))
+    })
+    return c.json({events,calendars,errors,connected:{gideon:!!own,maggie:!!other}})
+  } catch(error) {
+    console.error('Household calendar sync failed:',error instanceof Error?error.message:'Unknown error')
+    return c.json({error:'Unable to sync household calendar'},502)
+  }
+})
+
 app.get('/api/links', async (c) => {
   const person = await identity(c)
   if (!person) return c.json({ error: 'Unauthorized' }, 401)
