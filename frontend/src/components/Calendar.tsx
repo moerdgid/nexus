@@ -2,8 +2,9 @@ import { useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, CalendarDays, Clock3, LayoutGrid } from 'lucide-react'
 import './Calendar.css'
 
-type Event = { id: string; title: string; date: string; time: string; duration: number; calendar: 'personal' | 'work'; allDay: boolean }
-type RemoteEvent = { id: string; title: string; start: string; end: string; allDay: boolean; calendar: 'personal' }
+type Event = { id: string; title: string; date: string; time: string; duration: number; calendar: 'personal' | 'work'; allDay: boolean; calendarId: string }
+type RemoteEvent = { id: string; title: string; start: string; end: string; allDay: boolean; calendar: 'personal'; calendarId: string }
+type ICloudCalendar = { id: string; name: string }
 const pad = (n: number) => String(n).padStart(2, '0')
 const keyOf = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
 const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate())
@@ -11,7 +12,7 @@ const formatTime = (d: Date) => d.toLocaleTimeString('en-US', { hour: 'numeric',
 function convertEvent(e: RemoteEvent): Event {
   const start = e.allDay ? new Date(`${e.start}T00:00:00`) : new Date(e.start)
   const end = e.allDay ? new Date(`${e.end}T00:00:00`) : new Date(e.end)
-  return { id: e.id, title: e.title, date: keyOf(start), time: e.allDay ? 'All day' : formatTime(start), duration: e.allDay ? 60 : Math.max(15, Math.round((end.getTime() - start.getTime()) / 60000)), calendar: e.calendar, allDay: e.allDay }
+  return { id: e.id, title: e.title, date: keyOf(start), time: e.allDay ? 'All day' : formatTime(start), duration: e.allDay ? 60 : Math.max(15, Math.round((end.getTime() - start.getTime()) / 60000)), calendar: e.calendar, allDay: e.allDay, calendarId: e.calendarId }
 }
 const minutesOf = (time: string) => { const match = time.match(/(\d+):(\d+)\s*(AM|PM)/i); if (!match) return 0; return (Number(match[1]) % 12 + (match[3].toUpperCase() === 'PM' ? 12 : 0)) * 60 + Number(match[2]) }
 const HOUR_HEIGHT = 72
@@ -25,7 +26,32 @@ export default function Calendar() {
   const [selected, setSelected] = useState(() => keyOf(new Date()))
   const [view, setView] = useState<'month' | 'week'>('week')
   const [showWork, setShowWork] = useState(true)
-  const [showPersonal, setShowPersonal] = useState(true)
+  const [calendars, setCalendars] = useState<ICloudCalendar[]>([])
+  const [hiddenCalendars, setHiddenCalendars] = useState<string[]>([])
+  const [viewerId,setViewerId] = useState('')
+  useEffect(() => { fetch('/api/me',{credentials:'include'}).then(r=>r.json()).then(data=>{if(typeof data.id==='string'){setViewerId(data.id);try{setHiddenCalendars(JSON.parse(localStorage.getItem(`nexus-hidden-icloud-calendars:${data.id}`)||'[]'))}catch{setHiddenCalendars([])}}}).catch(()=>{}) },[])
+  const [connection, setConnection] = useState<{connected:boolean;email?:string|null;legacy?:boolean}|null>(null)
+  const [connectionEmail,setConnectionEmail] = useState('')
+  const [connectionPassword,setConnectionPassword] = useState('')
+  const [connecting,setConnecting] = useState(false)
+  const [connectionMessage,setConnectionMessage] = useState('')
+  const [refreshToken,setRefreshToken] = useState(0)
+  useEffect(() => { fetch('/api/calendar/connection',{credentials:'include'}).then(r=>r.ok?r.json():null).then(setConnection).catch(()=>{}) },[refreshToken])
+  const toggleCalendar = (id:string) => setHiddenCalendars(current => {
+    const next=current.includes(id)?current.filter(x=>x!==id):[...current,id]
+    if(viewerId) localStorage.setItem(`nexus-hidden-icloud-calendars:${viewerId}`,JSON.stringify(next))
+    return next
+  })
+  const connect = async () => {
+    setConnecting(true);setConnectionMessage('')
+    try {
+      const r=await fetch('/api/calendar/connection',{method:'POST',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:connectionEmail,password:connectionPassword})})
+      const result=await r.json() as {error?:string}
+      if(!r.ok) throw new Error(result.error||'Connection failed')
+      setConnectionPassword('');setRefreshToken(n=>n+1)
+    } catch(error) {setConnectionMessage(error instanceof Error?error.message:'Connection failed')}
+    finally {setConnecting(false)}
+  }
   const [events, setEvents] = useState<Event[]>([])
   const [syncError, setSyncError] = useState('')
   const [syncing, setSyncing] = useState(false)
@@ -38,13 +64,13 @@ export default function Calendar() {
     const controller = new AbortController()
     setSyncing(true)
     fetch(`/api/calendar/events?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`, { credentials: 'include', signal: controller.signal })
-      .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Calendar sync failed'); return body as { events: RemoteEvent[] } })
-      .then(body => { setEvents(body.events.map(convertEvent)); setSyncError('') })
+      .then(async response => { const body = await response.json(); if (!response.ok) throw new Error(body.error || 'Calendar sync failed'); return body as { events: RemoteEvent[]; calendars: ICloudCalendar[] } })
+      .then(body => { setEvents(body.events.map(convertEvent)); setCalendars(body.calendars||[]); setSyncError('') })
       .catch(error => { if (!controller.signal.aborted) { setSyncError(error instanceof Error ? error.message : 'Calendar sync failed'); setEvents([]) } })
       .finally(() => { if (!controller.signal.aborted) setSyncing(false) })
     return () => controller.abort()
-  }, [range.from, range.to])
-  const visibleEvents = events.filter(e => e.calendar === 'work' ? showWork : showPersonal)
+  }, [range.from, range.to, refreshToken])
+  const visibleEvents = events.filter(e => e.calendar === 'work' ? showWork : !hiddenCalendars.includes(e.calendarId))
   const monthLabel = cursor.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })
   const gridStart = new Date(cursor.getFullYear(), cursor.getMonth(), 1)
   gridStart.setDate(gridStart.getDate() - gridStart.getDay())
@@ -76,6 +102,9 @@ export default function Calendar() {
       <div className="calendar-days">{days.map(day => { const date = keyOf(day); const items = visibleEvents.filter(e => e.date === date); return <button key={date} type="button" onClick={() => { setSelected(date); setCursor(day) }} className={`calendar-day ${day.getMonth() !== cursor.getMonth() && view === 'month' ? 'outside' : ''} ${date === selected ? 'selected' : ''} ${date === keyOf(today) ? 'current' : ''}`} aria-label={day.toDateString()} aria-pressed={date === selected}><span className="calendar-day-number">{day.getDate()}</span><span className="calendar-event-stack">{items.slice(0,3).map(e => <span key={e.id} className={`calendar-event ${e.calendar}`}>{e.title}</span>)}</span></button> })}</div>
       </>}
       <div className="calendar-board-footer"><span><i className="calendar-dot work"/> Work</span><span><i className="calendar-dot personal"/> Personal</span><span className="calendar-footer-note">Select a day to see details</span></div>
-    </section><aside className="calendar-side"><section className="calendar-side-card"><span className="calendar-kicker">SELECTED DAY</span><h2>{selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h2>{selectedEvents.length ? selectedEvents.map(e => <div key={e.id} className={`calendar-agenda-item ${e.calendar}`}><span>{e.time}</span><strong>{e.title}</strong><small>{e.calendar === 'work' ? 'Work' : 'Personal'}</small></div>) : <p className="calendar-muted">Nothing scheduled for this day.</p>}</section><section className="calendar-side-card"><span className="calendar-kicker">YOUR CALENDARS</span><label className="calendar-filter"><input type="checkbox" checked={showWork} onChange={e => setShowWork(e.target.checked)}/><i className="calendar-dot work"/> Work <small>Not connected</small></label><label className="calendar-filter"><input type="checkbox" checked={showPersonal} onChange={e => setShowPersonal(e.target.checked)}/><i className="calendar-dot personal"/> Personal <small>iCloud</small></label><p className="calendar-muted">iCloud is read-only. Microsoft 365 integration is coming next.</p></section><section className="calendar-side-card"><span className="calendar-kicker">COMING UP</span>{upcoming.length ? upcoming.map(e => <div key={e.id} className="calendar-upcoming"><span>{new Date(`${e.date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span><div><strong>{e.title}</strong><small><Clock3 size={12}/>{e.time}</small></div><i className={`calendar-dot ${e.calendar}`}/></div>) : <p className="calendar-muted">No upcoming events.</p>}</section></aside></div>
+    </section><aside className="calendar-side"><section className="calendar-side-card"><span className="calendar-kicker">SELECTED DAY</span><h2>{selectedDate.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' })}</h2>{selectedEvents.length ? selectedEvents.map(e => <div key={e.id} className={`calendar-agenda-item ${e.calendar}`}><span>{e.time}</span><strong>{e.title}</strong><small>{e.calendar === 'work' ? 'Work' : 'Personal'}</small></div>) : <p className="calendar-muted">Nothing scheduled for this day.</p>}</section><section className="calendar-side-card"><span className="calendar-kicker">YOUR CALENDARS</span><label className="calendar-filter"><input type="checkbox" checked={showWork} onChange={e => setShowWork(e.target.checked)}/><i className="calendar-dot work"/> Work <small>Not connected</small></label>{calendars.map(cal=><label key={cal.id} className="calendar-filter"><input type="checkbox" checked={!hiddenCalendars.includes(cal.id)} onChange={()=>toggleCalendar(cal.id)}/><i className="calendar-dot personal"/><span className="calendar-filter-name" title={cal.name}>{cal.name}</span><small>iCloud</small></label>)}
+    {!connection?.connected && <div className="calendar-connect"><p className="calendar-muted">Connect your own iCloud account.</p><input type="email" placeholder="Apple Account email" value={connectionEmail} onChange={e=>setConnectionEmail(e.target.value)} aria-label="Apple Account email"/><input type="password" placeholder="App-specific password" value={connectionPassword} onChange={e=>setConnectionPassword(e.target.value)} aria-label="App-specific password"/><button type="button" disabled={connecting||!connectionEmail||!connectionPassword} onClick={connect}>{connecting?'Connecting…':'Connect iCloud'}</button>{connectionMessage&&<p role="alert">{connectionMessage}</p>}</div>}
+    {connection?.connected&&<p className="calendar-muted">Connected: {connection.email}</p>}
+    <p className="calendar-muted">iCloud is read-only. Microsoft 365 integration is coming next.</p></section><section className="calendar-side-card"><span className="calendar-kicker">COMING UP</span>{upcoming.length ? upcoming.map(e => <div key={e.id} className="calendar-upcoming"><span>{new Date(`${e.date}T12:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}</span><div><strong>{e.title}</strong><small><Clock3 size={12}/>{e.time}</small></div><i className={`calendar-dot ${e.calendar}`}/></div>) : <p className="calendar-muted">No upcoming events.</p>}</section></aside></div>
   </div>
 }

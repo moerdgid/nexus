@@ -29,3 +29,12 @@
 @media(max-width:650px){.calendar-time-scroll{max-height:65vh}.calendar-time-grid{min-width:770px}}
 
 .calendar-sync-error { padding: 12px 16px; border: 1px solid var(--terracotta); color: var(--text-h); border-radius: 8px; margin-bottom: 12px; }
+
+/* Keep narrow, overlapping event labels readable instead of splitting words. */
+.calendar-time-event{min-width:0;overflow:hidden;gap:2px;padding:5px 5px;overflow-wrap:normal;word-break:normal}
+.calendar-time-event strong{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal;overflow-wrap:normal;-webkit-line-clamp:unset;font-size:11px}
+.calendar-time-event span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;word-break:normal}
+.calendar-filter-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.calendar-connect{display:flex;flex-direction:column;gap:9px;margin-top:14px}
+.calendar-connect input{padding:9px;background:var(--cal-surface);border:1px solid var(--cal-line);border-radius:5px;color:var(--cal-text);min-width:0}
+.calendar-connect button{padding:9px;border:1px solid var(--cal-line);border-radius:5px;background:var(--accent);color:#1e2920;cursor:pointer}

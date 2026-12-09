@@ -4,6 +4,7 @@ import { and, asc, eq, sql } from 'drizzle-orm'
 import { categories, bookmarks, users } from './db/schema'
 import { createAuth, type Env } from './auth'
 import { getICloudEvents } from './icloud'
+import { encryptCalendarPassword, decryptCalendarPassword } from './calendar-crypto'
 
 const app = new Hono<{ Bindings: Env }>()
 
@@ -43,22 +44,63 @@ app.get('/api/status', async (c) => {
   return c.json({ application: 'Nexus', status: 'online', database: result?.value === 1 ? 'connected' : 'error' })
 })
 
-app.get('/api/calendar/events', async (c) => {
+// Calendar connections are scoped to the authenticated Better Auth user ID.
+async function calendarConnection(c: { env: Env }, userId: string) {
+  const row = await c.env.DB.prepare('SELECT email, encrypted_password FROM calendar_connections WHERE user_id = ?').bind(userId).first<{email:string;encrypted_password:string}>()
+  if (row) {
+    if (!c.env.CALENDAR_ENCRYPTION_KEY) throw new Error('Calendar encryption key is not configured')
+    return { email: row.email, password: await decryptCalendarPassword(row.encrypted_password, c.env.CALENDAR_ENCRYPTION_KEY) }
+  }
+  return null
+}
+
+app.get('/api/calendar/connection', async c => {
   const person = await identity(c)
-  if (!person) return c.json({ error: 'Unauthorized' }, 401)
-  if (!c.env.ADMIN_EMAIL || person.email.toLowerCase() !== c.env.ADMIN_EMAIL.toLowerCase()) return c.json({ error: 'Calendar access is restricted' }, 403)
-  if (!c.env.ICLOUD_EMAIL || !c.env.ICLOUD_APP_PASSWORD) return c.json({ error: 'iCloud credentials are not configured' }, 503)
+  if (!person) return c.json({error:'Unauthorized'},401)
+  const row = await c.env.DB.prepare('SELECT email FROM calendar_connections WHERE user_id = ?').bind(person.id).first<{email:string}>()
+  return c.json({ connected: !!row, email: row?.email ?? null })
+})
+
+app.post('/api/calendar/connection', async c => {
+  const person = await identity(c)
+  if (!person) return c.json({error:'Unauthorized'},401)
+  if (!c.env.CALENDAR_ENCRYPTION_KEY) return c.json({error:'Calendar encryption key not configured'},503)
+  const body = await c.req.json().catch(()=>null) as {email?:unknown;password?:unknown}|null
+  const email = typeof body?.email === 'string' ? body.email.trim() : ''
+  const password = typeof body?.password === 'string' ? body.password : ''
+  if (!email || email.length > 254 || !email.includes('@') || !password || password.length > 256) return c.json({error:'Invalid iCloud credentials'},400)
+  // Verify credentials before persisting. A failed connection cannot replace a working one.
+  try { await getICloudEvents(email,password,new Date(),new Date(Date.now()+86400000)) }
+  catch { return c.json({error:'Could not verify iCloud connection'},400) }
+  const encrypted = await encryptCalendarPassword(password,c.env.CALENDAR_ENCRYPTION_KEY)
+  await c.env.DB.prepare('INSERT INTO calendar_connections (user_id,email,encrypted_password) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email, encrypted_password=excluded.encrypted_password')
+    .bind(person.id,email,encrypted).run()
+  return c.json({connected:true,email})
+})
+
+app.delete('/api/calendar/connection', async c => {
+  const person = await identity(c)
+  if (!person) return c.json({error:'Unauthorized'},401)
+  await c.env.DB.prepare('DELETE FROM calendar_connections WHERE user_id = ?').bind(person.id).run()
+  return c.json({disconnected:true})
+})
+
+app.get('/api/calendar/events', async c => {
+  const person = await identity(c)
+  if (!person) return c.json({error:'Unauthorized'},401)
   const from = new Date(c.req.query('from') || '')
   const to = new Date(c.req.query('to') || '')
-  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || to <= from || to.getTime() - from.getTime() > 1000 * 60 * 60 * 24 * 65)
-    return c.json({ error: 'Supply a valid date range of up to 65 days' }, 400)
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || to <= from || to.getTime()-from.getTime()>65*86400000)
+    return c.json({error:'Supply a valid date range of up to 65 days'},400)
+  c.header('Cache-Control','private, no-store')
   try {
-    const events = await getICloudEvents(c.env.ICLOUD_EMAIL, c.env.ICLOUD_APP_PASSWORD, from, to)
-    c.header('Cache-Control', 'private, no-store')
-    return c.json({ events })
-  } catch (error) {
-    console.error('iCloud calendar sync failed:', error instanceof Error ? error.message : 'Unknown error')
-    return c.json({ error: 'Unable to sync iCloud Calendar. Check your credentials and connection.' }, 502)
+    const connection = await calendarConnection(c,person.id)
+    if (!connection) return c.json({events:[],calendars:[],connected:false})
+    const result = await getICloudEvents(connection.email,connection.password,from,to)
+    return c.json({...result,connected:true})
+  } catch(error) {
+    console.error('iCloud calendar sync failed:',error instanceof Error ? error.message : 'Unknown error')
+    return c.json({error:'Unable to sync iCloud Calendar'},502)
   }
 })
 
