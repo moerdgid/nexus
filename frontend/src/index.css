@@ -104,3 +104,56 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 a { color: inherit; }
 h1,h2,h3,p { margin: 0; }
 #root { min-height: 100vh; }
+
+
+/* Nexus classic brass accents: restrained, warm, and theme-aware. */
+:root {
+  --gold: #c6a46b;
+  --gold-strong: #e0bd80;
+  --gold-line: rgba(198,164,107,.38);
+  --gold-wash: rgba(198,164,107,.075);
+  --mustard: var(--gold);
+}
+[data-theme="light"] {
+  --gold: #99713b;
+  --gold-strong: #805b2d;
+  --gold-line: rgba(153,113,59,.28);
+  --gold-wash: rgba(181,141,78,.09);
+  --mustard: var(--gold);
+}
+/* Brass is a detail, not a fourth full-size panel color. */
+.eyebrow, .section-index, .category-number,
+.dashboard-intro .eyebrow, .hub-calendar .hub-eyebrow {
+  color: var(--gold);
+}
+.site-header, .hub-calendar .hub-header, .dashboard-intro {
+  border-bottom-color: color-mix(in srgb, var(--border) 77%, var(--gold) 23%);
+}
+.icon-button:hover, .dashboard-actions button:hover,
+.nexus-countdowns-header button:hover {
+  border-color: var(--gold-line);
+  box-shadow: inset 0 0 0 1px var(--gold-wash);
+}
+.sidebar-links button.active::before { background:var(--gold); }
+.sidebar-links button.active .nav-indicator { background:var(--gold); }
+.link-category::after { border-color:var(--gold); }
+.dashboard-highlight-schedule { position:relative; }
+.dashboard-highlight-schedule::after {
+  content:""; position:absolute; right:16px; top:16px;
+  width:17px; height:17px;
+  border-top:1px solid var(--gold-strong);
+  border-right:1px solid var(--gold-strong);
+  opacity:.7; pointer-events:none;
+}
+.dashboard-panel { box-shadow: inset 0 1px 0 var(--gold-wash); }
+.dashboard-panel header { border-bottom-color:var(--gold-line); }
+.dashboard-panel header svg, .dashboard-actions > span { color:var(--gold); }
+.nexus-countdowns { border-color:color-mix(in srgb, var(--border) 75%, var(--gold) 25%); }
+.nexus-countdowns-header svg { color:var(--gold); }
+.nexus-countdown-digits strong { font-variant-numeric:tabular-nums; }
+.hub-calendar .hub-controls button:hover { border-color:var(--gold-line); }
+/* Light mode: antique brass rather than bright yellow. */
+[data-theme="light"] .dashboard-highlight-schedule::after { border-color:#947042; }
+[data-theme="light"] .dashboard-panel { box-shadow:0 2px 10px rgba(67,54,30,.035), inset 0 1px 0 rgba(255,255,255,.7); }
+/* Respect reduced motion for interactive accents. */
+@media(prefers-reduced-motion:reduce){.dashboard-highlight:hover{transform:none}}
