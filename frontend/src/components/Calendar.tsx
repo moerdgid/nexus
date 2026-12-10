@@ -1,9 +1,17 @@
 import HouseholdCalendar from './HouseholdCalendar'
 
-export default function Calendar({
-  theme,
-}: {
-  theme: 'light' | 'dark'
-}) {
-  return <HouseholdCalendar theme={theme} />
+type Props = {
+  theme: 'dark' | 'light'
+  householdId: string
+  userName: string
+}
+
+export default function Calendar({ theme, householdId, userName }: Props) {
+  return (
+    <HouseholdCalendar
+      theme={theme}
+      householdId={householdId}
+      userName={userName}
+    />
+  )
 }

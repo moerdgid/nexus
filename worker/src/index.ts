@@ -46,6 +46,200 @@ app.get("/api/me", async (c) => {
   });
 });
 
+// Shared households: all reads and writes are gated by membership.
+async function householdRole(c: { env: Env }, householdId: string, userId: string) {
+  return c.env.DB.prepare("SELECT role FROM nexus_household_members WHERE household_id=? AND user_id=?")
+    .bind(householdId,userId).first<{role:string}>();
+}
+async function sha256(value: string) {
+  const bytes = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
+  return Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,"0")).join("");
+}
+app.get("/api/households",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const result=await c.env.DB.prepare("SELECT h.id,h.name,m.role FROM nexus_households h JOIN nexus_household_members m ON m.household_id=h.id WHERE m.user_id=? ORDER BY h.created_at") .bind(user.id).all();
+  return c.json(result.results);
+});
+app.post("/api/households",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const body=await c.req.json().catch(()=>null) as {name?:unknown}|null;
+  const name=typeof body?.name==="string"?body.name.trim():"";
+  if(!name||name.length>100)return c.json({error:"Invalid household name"},400);
+  const id=crypto.randomUUID();
+  await c.env.DB.batch([
+    c.env.DB.prepare("INSERT INTO nexus_households(id,name,created_by) VALUES(?,?,?)").bind(id,name,user.id),
+    c.env.DB.prepare("INSERT INTO nexus_household_members(household_id,user_id,role) VALUES(?,?,'owner')").bind(id,user.id)
+  ]);
+  return c.json({id,name,role:"owner"},201);
+});
+app.get("/api/households/:id/members",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const id=c.req.param("id");if(!await householdRole(c,id,user.id))return c.json({error:"Forbidden"},403);
+  const rows=await c.env.DB.prepare('SELECT m.user_id AS id,u.name,u.email,m.role FROM nexus_household_members m JOIN "user" u ON u.id=m.user_id WHERE m.household_id=? ORDER BY m.joined_at').bind(id).all();
+  return c.json(rows.results);
+});
+// Account-bound invitations appear inside Nexus, without email delivery or links.
+app.get("/api/households/invitations/pending",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const rows=await c.env.DB.prepare(`SELECT i.id, i.household_id AS householdId, h.name AS householdName,
+    inviter.name AS invitedBy, i.expires_at AS expiresAt
+    FROM nexus_household_invitations i
+    JOIN nexus_households h ON h.id=i.household_id
+    JOIN "user" inviter ON inviter.id=i.invited_by
+    WHERE i.invited_user_id=? AND i.accepted_at IS NULL AND i.declined_at IS NULL
+      AND i.expires_at>unixepoch()
+      AND NOT EXISTS (SELECT 1 FROM nexus_household_members m WHERE m.household_id=i.household_id AND m.user_id=?)
+    ORDER BY i.created_at DESC`).bind(user.id,user.id).all();
+  c.header("Cache-Control","no-store");return c.json(rows.results);
+});
+app.post("/api/households/:id/invitations",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const id=c.req.param("id");const role=await householdRole(c,id,user.id);
+  if(role?.role!=="owner")return c.json({error:"Owner permission required"},403);
+  const body=await c.req.json().catch(()=>null) as {email?:unknown}|null;
+  const email=typeof body?.email==="string"?body.email.trim().toLowerCase():"";
+  if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)||email.length>254)return c.json({error:"Invalid email"},400);
+  const target=await c.env.DB.prepare('SELECT id FROM "user" WHERE lower(email)=?').bind(email).first<{id:string}>();
+  if(!target)return c.json({error:"No Nexus account exists for that email. Create their account first."},404);
+  if(await householdRole(c,id,target.id))return c.json({error:"This account is already a household member"},409);
+  const existing=await c.env.DB.prepare(`SELECT id FROM nexus_household_invitations WHERE household_id=? AND invited_user_id=?
+    AND accepted_at IS NULL AND declined_at IS NULL AND expires_at>unixepoch()`)
+    .bind(id,target.id).first();
+  if(existing)return c.json({error:"An invitation is already pending for this account"},409);
+  const invitationId=crypto.randomUUID(),expiresAt=Math.floor(Date.now()/1000)+7*86400;
+  // Legacy token_hash is NOT NULL; a random internal value preserves schema compatibility.
+  const tokenHash=await sha256(crypto.randomUUID());
+  await c.env.DB.prepare(`INSERT INTO nexus_household_invitations
+    (id,household_id,email,token_hash,invited_by,invited_user_id,expires_at)
+    VALUES(?,?,?,?,?,?,?)`).bind(invitationId,id,email,tokenHash,user.id,target.id,expiresAt).run();
+  return c.json({ok:true,expiresAt},201);
+});
+app.post("/api/households/invitations/:invitationId/respond",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const body=await c.req.json().catch(()=>null) as {action?:unknown}|null;
+  if(body?.action!=="accept"&&body?.action!=="decline")return c.json({error:"Invalid response"},400);
+  const invitationId=c.req.param("invitationId");
+  const invite=await c.env.DB.prepare(`SELECT household_id AS householdId FROM nexus_household_invitations
+    WHERE id=? AND invited_user_id=? AND accepted_at IS NULL AND declined_at IS NULL AND expires_at>unixepoch()`)
+    .bind(invitationId,user.id).first<{householdId:string}>();
+  if(!invite)return c.json({error:"Invitation not found or expired"},404);
+  // D1 batch runs atomically; the guarded UPDATE must succeed before membership is granted.
+  const accepted=body.action==="accept";
+  const results=await c.env.DB.batch([
+    c.env.DB.prepare(`UPDATE nexus_household_invitations SET ${accepted?'accepted_at':'declined_at'}=unixepoch()
+      WHERE id=? AND invited_user_id=? AND accepted_at IS NULL AND declined_at IS NULL AND expires_at>unixepoch()`)
+      .bind(invitationId,user.id),
+    ...(accepted?[c.env.DB.prepare(`INSERT OR IGNORE INTO nexus_household_members(household_id,user_id,role)
+      SELECT household_id,invited_user_id,'member' FROM nexus_household_invitations
+      WHERE id=? AND invited_user_id=? AND accepted_at IS NOT NULL AND declined_at IS NULL`)
+      .bind(invitationId,user.id)]:[])
+  ]);
+  if(!results[0].meta.changes)return c.json({error:"Invitation already handled"},409);
+  return c.json({ok:true,householdId:accepted?invite.householdId:null});
+});
+app.get("/api/households/:id/calendar-shares",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const id=c.req.param("id");if(!await householdRole(c,id,user.id))return c.json({error:"Forbidden"},403);
+  const rows=await c.env.DB.prepare("SELECT s.person_id AS personId,p.name,p.color,p.email FROM nexus_household_calendar_shares s JOIN calendar_people p ON p.id=s.person_id WHERE s.household_id=?") .bind(id).all();return c.json(rows.results);
+});
+app.post("/api/households/:id/calendar-shares",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const id=c.req.param("id");if(!await householdRole(c,id,user.id))return c.json({error:"Forbidden"},403);
+  const body=await c.req.json().catch(()=>null) as {personId?:unknown}|null;
+  const personId=typeof body?.personId==="string"?body.personId:"";
+  const own=await c.env.DB.prepare("SELECT id FROM calendar_people WHERE id=? AND user_id=?").bind(personId,user.id).first();
+  if(!own)return c.json({error:"Only your own calendar can be shared"},403);
+  await c.env.DB.prepare("INSERT OR IGNORE INTO nexus_household_calendar_shares(household_id,person_id,user_id) VALUES(?,?,?)").bind(id,personId,user.id).run();
+  return c.json({ok:true});
+});
+app.delete("/api/households/:id/calendar-shares/:personId",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const id=c.req.param("id");if(!await householdRole(c,id,user.id))return c.json({error:"Forbidden"},403);
+  await c.env.DB.prepare("DELETE FROM nexus_household_calendar_shares WHERE household_id=? AND person_id=? AND user_id=?").bind(id,c.req.param("personId"),user.id).run();return c.json({ok:true});
+});
+app.get("/api/households/:id/events",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const id=c.req.param("id");if(!await householdRole(c,id,user.id))return c.json({error:"Forbidden"},403);
+  const from=new Date(c.req.query("from")||"");const to=new Date(c.req.query("to")||"");
+  if(!Number.isFinite(from.getTime())||!Number.isFinite(to.getTime())||to<=from||to.getTime()-from.getTime()>65*86400000)return c.json({error:"Invalid date range"},400);
+  if(!c.env.CALENDAR_ENCRYPTION_KEY)return c.json({error:"Encryption key missing"},503);
+  c.header("Cache-Control","private, no-store");
+  const rows=await c.env.DB.prepare("SELECT p.id,p.name,p.color,p.email,p.encrypted_password FROM nexus_household_calendar_shares s JOIN calendar_people p ON p.id=s.person_id JOIN nexus_household_members m ON m.household_id=s.household_id AND m.user_id=s.user_id WHERE s.household_id=?")
+    .bind(id).all<{id:string;name:string;color:string;email:string;encrypted_password:string}>();
+  const results=await Promise.allSettled(rows.results.map(async p=>({person:p,...await getICloudEvents(p.email,await decryptCalendarPassword(p.encrypted_password,c.env.CALENDAR_ENCRYPTION_KEY!),from,to)})));
+  const events:unknown[]=[],calendars:unknown[]=[],errors:string[]=[];
+  results.forEach((r,i)=>{if(r.status==="rejected"){errors.push(rows.results[i].name);return;}
+    const p=r.value.person;
+    events.push(...r.value.events.map(e=>({...e,id:`${p.id}:${e.id}`,calendarId:`${p.id}:${e.calendarId}`,personId:p.id})));
+    calendars.push(...r.value.calendars.map(cal=>({...cal,id:`${p.id}:${cal.id}`,personId:p.id})));
+  });return c.json({events,calendars,errors});
+});
+const taskStatuses=["Parking Lot","Committed","In Progress","Complete"];
+// Archiving is evaluated on reads, so no scheduled worker is required.
+async function archiveCompletedTasks(c: {env: {DB: D1Database}}, householdId: string) {
+ await c.env.DB.prepare("UPDATE nexus_tasks SET completed_at=COALESCE(completed_at,unixepoch()) WHERE household_id=? AND status='Complete' AND completed_at IS NULL").bind(householdId).run();
+ await c.env.DB.prepare("UPDATE nexus_tasks SET archived_at=unixepoch() WHERE household_id=? AND status='Complete' AND archived_at IS NULL AND completed_at<=unixepoch()-604800").bind(householdId).run();
+}
+
+app.get("/api/households/:id/projects",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const r=await c.env.DB.prepare("SELECT id,name FROM nexus_projects WHERE household_id=? ORDER BY name").bind(h).all();return c.json(r.results);
+});
+app.post("/api/households/:id/projects",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const b=await c.req.json().catch(()=>null) as {name?:unknown}|null;const name=typeof b?.name==="string"?b.name.trim():"";
+ if(!name||name.length>120)return c.json({error:"Invalid name"},400);const id=crypto.randomUUID();
+ await c.env.DB.prepare("INSERT INTO nexus_projects(id,household_id,name) VALUES(?,?,?)").bind(id,h,name).run();return c.json({id,name},201);
+});
+app.get("/api/households/:id/tasks",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ await archiveCompletedTasks(c,h);
+ const archived=c.req.query("archived")==="true";
+ const r=await c.env.DB.prepare("SELECT id,title,description,CASE WHEN status IN ('Blocked','On Hold','Review') THEN 'Committed' ELSE status END AS status,task_type AS taskType,project_id AS projectId,parent_task_id AS parentTaskId,assigned_user_id AS assignedUserId,due_date AS dueDate,planned,position,completed_at AS completedAt,archived_at AS archivedAt FROM nexus_tasks WHERE household_id=? AND archived_at IS "+(archived?"NOT NULL":"NULL")+" ORDER BY position,created_at").bind(h).all();return c.json(r.results);
+});
+app.post("/api/households/:id/tasks",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const b=await c.req.json().catch(()=>null) as Record<string,unknown>|null;
+ const title=typeof b?.title==="string"?b.title.trim():"";const description=typeof b?.description==="string"?b.description.trim():"";
+ const status=typeof b?.status==="string"?b.status:"Parking Lot";
+ if(!title||title.length>240||description.length>10000||!taskStatuses.includes(status))return c.json({error:"Invalid task"},400);
+ const assignee=typeof b?.assignedUserId==="string"?b.assignedUserId:null;
+ if(assignee&&!await householdRole(c,h,assignee))return c.json({error:"Assignee is not a household member"},400);
+ const project=typeof b?.projectId==="string"?b.projectId:null;
+ if(project&&!await c.env.DB.prepare("SELECT id FROM nexus_projects WHERE id=? AND household_id=?").bind(project,h).first())return c.json({error:"Invalid project"},400);
+ const parent=typeof b?.parentTaskId==="string"?b.parentTaskId:null;
+ if(parent&&!await c.env.DB.prepare("SELECT id FROM nexus_tasks WHERE id=? AND household_id=?").bind(parent,h).first())return c.json({error:"Invalid parent task"},400);
+ const due=typeof b?.dueDate==="string"&&/^\d{4}-\d{2}-\d{2}$/.test(b.dueDate)?b.dueDate:null;
+ const taskType=typeof b?.taskType==="string"?b.taskType.slice(0,80):"General";
+ const id=crypto.randomUUID();await c.env.DB.prepare("INSERT INTO nexus_tasks(id,household_id,project_id,parent_task_id,title,description,status,task_type,assigned_user_id,due_date,planned,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")
+ .bind(id,h,project,parent,title,description,status,taskType,assignee,due,b?.planned===false?0:1,u.id).run();return c.json({id,title,status},201);
+});
+app.patch("/api/households/:id/tasks/:taskId",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const b=await c.req.json().catch(()=>null) as Record<string,unknown>|null;
+ const current=await c.env.DB.prepare("SELECT id,status FROM nexus_tasks WHERE id=? AND household_id=?").bind(c.req.param("taskId"),h).first<{id:string;status:string}>();if(!current)return c.json({error:"Not found"},404);
+ if(typeof b?.status!=="string"||!taskStatuses.includes(b.status))return c.json({error:"Invalid status"},400);
+ const position=typeof b.position==="number"&&Number.isSafeInteger(b.position)&&b.position>=0?b.position:0;
+ await c.env.DB.prepare("UPDATE nexus_tasks SET status=?,position=?,completed_at=CASE WHEN ?='Complete' THEN COALESCE(completed_at,unixepoch()) ELSE NULL END,archived_at=NULL WHERE id=? AND household_id=?").bind(b.status,position,b.status,c.req.param("taskId"),h).run();return c.json({ok:true});
+});
+app.delete("/api/households/:id/tasks/:taskId",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const result=await c.env.DB.prepare("DELETE FROM nexus_tasks WHERE id=? AND household_id=?").bind(c.req.param("taskId"),h).run();
+ return result.meta.changes?c.json({ok:true}):c.json({error:"Not found"},404);
+});
+app.post("/api/households/:id/tasks/:taskId/restore",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const result=await c.env.DB.prepare("UPDATE nexus_tasks SET archived_at=NULL,completed_at=NULL,status='Committed' WHERE id=? AND household_id=? AND archived_at IS NOT NULL").bind(c.req.param("taskId"),h).run();
+ return result.meta.changes?c.json({ok:true}):c.json({error:"Archived task not found"},404);
+});
+app.delete("/api/households/:id/projects/:projectId",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const projectId=c.req.param("projectId");const project=await c.env.DB.prepare("SELECT id FROM nexus_projects WHERE id=? AND household_id=?").bind(projectId,h).first();if(!project)return c.json({error:"Project not found"},404);
+ const mode=c.req.query("mode");if(mode!=="keep"&&mode!=="delete")return c.json({error:"Choose keep or delete for project tasks"},400);
+ if(mode==="delete")await c.env.DB.prepare("DELETE FROM nexus_tasks WHERE project_id=? AND household_id=?").bind(projectId,h).run();
+ else await c.env.DB.prepare("UPDATE nexus_tasks SET project_id=NULL WHERE project_id=? AND household_id=?").bind(projectId,h).run();
+ await c.env.DB.prepare("DELETE FROM nexus_projects WHERE id=? AND household_id=?").bind(projectId,h).run();return c.json({ok:true});
+});
 // Universal household calendar people. A person is a calendar source, not a Nexus login.
 // All endpoints are scoped by the authenticated account ID.
 const safeColor = (value: unknown) => typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#91A78D";
