@@ -36,7 +36,9 @@ async function identity(c: { env: Env; req: { raw: Request; url: string } }) {
 app.get("/api/me", async (c) => {
   const person = await identity(c);
   if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const preference = await c.env.DB.prepare("SELECT theme FROM nexus_user_preferences WHERE user_id=?").bind(person.id).first<{theme:string}>();
   return c.json({
+    theme: preference?.theme === "dark" ? "dark" : "light",
     id: person.id,
     email: person.email,
     displayName: person.name,
@@ -44,6 +46,14 @@ app.get("/api/me", async (c) => {
       !!c.env.ADMIN_EMAIL &&
       person.email.toLowerCase() === c.env.ADMIN_EMAIL.toLowerCase(),
   });
+});
+
+app.put("/api/me/preferences", async c => {
+ const person=await identity(c);if(!person)return c.json({error:"Unauthorized"},401);
+ const body=await c.req.json().catch(()=>null) as {theme?:unknown}|null;
+ if(body?.theme!=="dark"&&body?.theme!=="light")return c.json({error:"Invalid theme"},400);
+ await c.env.DB.prepare("INSERT INTO nexus_user_preferences(user_id,theme) VALUES(?,?) ON CONFLICT(user_id) DO UPDATE SET theme=excluded.theme").bind(person.id,body.theme).run();
+ return c.json({theme:body.theme});
 });
 
 // Shared households: all reads and writes are gated by membership.
@@ -175,11 +185,28 @@ app.get("/api/households/:id/events",async c=>{
   });return c.json({events,calendars,errors});
 });
 const taskStatuses=["Parking Lot","Committed","In Progress","Complete"];
-// Archiving is evaluated on reads, so no scheduled worker is required.
+// Sunday 6 AM America/New_York. Lazy evaluation means the next read after the cutoff archives completed tasks.
 async function archiveCompletedTasks(c: {env: {DB: D1Database}}, householdId: string) {
+ const now=new Date();
+ const parts=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',weekday:'short',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(now);
+ const get=(type:string)=>parts.find(p=>p.type===type)?.value||'';
+ const daysSinceSunday=({Sun:0,Mon:1,Tue:2,Wed:3,Thu:4,Fri:5,Sat:6} as Record<string,number>)[get('weekday')]??0;
+ const daysBack=daysSinceSunday+(daysSinceSunday===0&&Number(get('hour'))<6?7:0);
+ const date=new Date(Date.UTC(Number(get('year')),Number(get('month'))-1,Number(get('day'))-daysBack));
+ const sunday=`${date.getUTCFullYear()}-${String(date.getUTCMonth()+1).padStart(2,'0')}-${String(date.getUTCDate()).padStart(2,'0')}`;
+ // This boundary is 06:00 Eastern on the latest elapsed Sunday, accounting for DST.
+ const noonUtc=Date.parse(`${sunday}T12:00:00Z`);
+ const tzParts=new Intl.DateTimeFormat('en-US',{timeZone:'America/New_York',hour:'2-digit',hourCycle:'h23'}).formatToParts(new Date(noonUtc));
+ const easternHour=Number(tzParts.find(p=>p.type==='hour')?.value||'8');
+ const cutoff=Math.floor((noonUtc-(easternHour-6)*3600000)/1000);
  await c.env.DB.prepare("UPDATE nexus_tasks SET completed_at=COALESCE(completed_at,unixepoch()) WHERE household_id=? AND status='Complete' AND completed_at IS NULL").bind(householdId).run();
- await c.env.DB.prepare("UPDATE nexus_tasks SET archived_at=unixepoch() WHERE household_id=? AND status='Complete' AND archived_at IS NULL AND completed_at<=unixepoch()-604800").bind(householdId).run();
+ await c.env.DB.prepare("UPDATE nexus_tasks SET archived_at=? WHERE household_id=? AND status='Complete' AND archived_at IS NULL AND completed_at<?").bind(cutoff,householdId,cutoff).run();
 }
+app.post("/api/households/:id/tasks/:taskId/archive",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param('id');if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const result=await c.env.DB.prepare("UPDATE nexus_tasks SET archived_at=unixepoch(),completed_at=COALESCE(completed_at,unixepoch()),status='Complete' WHERE id=? AND household_id=? AND archived_at IS NULL").bind(c.req.param('taskId'),h).run();
+ return result.meta.changes?c.json({ok:true}):c.json({error:"Task not found"},404);
+});
 
 app.get("/api/households/:id/projects",async c=>{
  const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);

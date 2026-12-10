@@ -52,3 +52,16 @@
 }
 
 .hub-household-hint{font-size:.78rem;opacity:.72;margin:.25rem 0 .65rem}.hub-error button{margin-left:.6rem;text-decoration:underline;color:inherit;background:transparent;border:0;cursor:pointer}
+
+/* Stage 7: keep visibility controls in the settings drawer, not above the grid. */
+.hub-controls{gap:12px}
+.hub-person-card{margin:14px 0;padding:16px}
+.hub-person-actions{display:flex;gap:8px;justify-content:flex-end;margin-top:14px}
+.hub-person-actions button{border:1px solid var(--hub-line);border-radius:6px;background:transparent;padding:6px 10px;font-size:11px}
+.hub-person-actions button:disabled{opacity:.4;cursor:default}
+.hub-cal-list{gap:0;margin-top:8px}
+.hub-cal-list label{padding:9px 0;border-top:1px solid var(--hub-line);cursor:pointer;line-height:1.35}
+.hub-cal-list input{accent-color:#91a78d;width:15px;height:15px;flex-shrink:0}
+.hub-cal-list span{overflow-wrap:anywhere}
+.hub-cal-empty{font-size:12px;color:var(--hub-muted)}
+.hub-connection-heading{font-weight:700;font-size:14px;margin-top:24px}

@@ -19,3 +19,7 @@
 .hw-archive{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
 .hw-card-actions{display:flex;gap:8px;flex-wrap:wrap}
 @media(max-width:760px){.hw-board .hw-lanes{grid-template-columns:repeat(3,minmax(245px,1fr));overflow-x:auto}.hw-board .hw-lane{min-height:350px}}
+
+/* Stage 6: cross-view drag targets */
+.hw .hw-drop-target{outline:1px dashed var(--accent);outline-offset:3px}
+.hw .hw-drop-target:hover{background:var(--accent-bg)}

@@ -12,7 +12,7 @@ import {HouseholdSettings,useHouseholds} from './components/HouseholdWorkspace.t
 import HouseholdCalendar from './components/HouseholdCalendar.tsx'
 import type { BookmarkCategory } from './types/bookmarks.ts'
 
-type UserProfile = { id: string; email: string; displayName: string | null; isAdministrator: boolean }
+type UserProfile = { id: string; email: string; displayName: string | null; isAdministrator: boolean; theme: 'light' | 'dark' }
 
 // Approximate Grand Rapids daylight hours, deliberately switching to dark
 // before sunset and back to light after sunrise. No location/API required.
@@ -27,7 +27,7 @@ function scheduledTheme(date: Date): 'light' | 'dark' {
 }
 
 function App() {
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => localStorage.getItem('theme') === 'dark' ? 'dark' : 'light')
+  const [theme, setTheme] = useState<'light' | 'dark'>('light')
     const routes: Record<string, string> = { '/': 'Home', '/calendar': 'Calendar', '/home-display': 'Calendar', '/tasks': 'To-do List', '/meals': 'Meals', '/projects': 'Projects', '/services': 'Services', '/fulcrum': 'Fulcrum', '/bookmarks': 'Bookmarks', '/household': 'Household', '/household-invite': 'Household' }
   const paths: Record<string, string> = { ...Object.fromEntries(Object.entries(routes).map(([path, name]) => [name, path])), 'Calendar': '/calendar' }
   const [activePage, setActivePage] = useState(() => routes[window.location.pathname.replace(/\/$/, '') || '/'] || 'Home')
@@ -71,14 +71,19 @@ function App() {
       document.removeEventListener('fullscreenchange', sync)
     }
   }, [activePage])
-  useEffect(() => { localStorage.setItem('theme', theme) }, [theme])
-  const toggleTheme = () => setTheme(t => t === 'dark' ? 'light' : 'dark')
+  const toggleTheme = () => {
+    if (!user) return
+    const next = theme === 'dark' ? 'light' : 'dark'
+    setTheme(next)
+    void fetch('/api/me/preferences', {method:'PUT',credentials:'include',headers:{'Content-Type':'application/json'},body:JSON.stringify({theme:next})}).then(response=>{if(!response.ok)throw new Error('Unable to save theme')}).catch(()=>setTheme(theme))
+  }
   const effectiveTheme = homeFullscreen ? daylightTheme : theme
 
   async function refreshUser() {
     const response = await fetch('/api/me', { credentials: 'include' })
     if (!response.ok) { setUser(null); throw new Error('Unable to load profile') }
     const profile: UserProfile = await response.json()
+    setTheme(profile.theme)
     setUser(profile)
   }
 
@@ -94,6 +99,7 @@ function App() {
     const response = await fetch('/api/auth/sign-out', { method: 'POST', credentials: 'include' })
     if (!response.ok) throw new Error('Unable to sign out')
     setUser(null)
+    setTheme('light')
     setBookmarkCategories([])
   }
 
