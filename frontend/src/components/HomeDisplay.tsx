@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   ChevronLeft,
@@ -8,6 +9,7 @@ import {
   RefreshCw,
   CalendarDays,
   Clock3,
+  X,
 } from "lucide-react";
 import "./HomeDisplay.css";
 
@@ -178,12 +180,17 @@ const eventOwnerLabel = (event: Event) =>
   event.shared ? "Gideon & Maggie" : ownerName(event.owner);
 const eventClass = (event: Event) => (event.shared ? "shared" : event.owner);
 
-export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
+export default function HomeDisplay({ theme, mode = "household" }: {
+  theme: "light" | "dark";
+  mode?: "personal" | "household";
+}) {
+  const personal = mode === "personal";
   const [now, setNow] = useState(new Date());
   const [cursor, setCursor] = useState(new Date());
   const [selected, setSelected] = useState(todayKey);
+  const [followToday, setFollowToday] = useState(true);
   const [view, setView] = useState<"month" | "week">(() =>
-    localStorage.getItem("nexus-home-view") === "week" ? "week" : "month",
+    localStorage.getItem(personal ? "nexus-calendar-view" : "nexus-home-view") === "week" ? "week" : "month",
   );
   const [owners, setOwners] = useState<Owner[]>(["gideon", "maggie"]);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -194,6 +201,7 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
     maggie: { connected: false },
   });
   const [settings, setSettings] = useState(false);
+  const [detail, setDetail] = useState<Event | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
@@ -242,11 +250,11 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
     };
   }, []);
   useEffect(() => {
-    localStorage.setItem("nexus-home-view", view);
+    localStorage.setItem(personal ? "nexus-calendar-view" : "nexus-home-view", view);
   }, [view]);
   useEffect(() => {
     try {
-      setHidden(JSON.parse(localStorage.getItem("nexus-home-hidden") || "[]"));
+      setHidden(JSON.parse(localStorage.getItem(personal ? "nexus-calendar-hidden" : "nexus-home-hidden") || "[]"));
     } catch {
       setHidden([]);
     }
@@ -261,26 +269,26 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
       setLoading(true);
       try {
         const response = await fetch(
-          `/api/home-calendar/events?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`,
+          `${personal ? "/api/calendar/events" : "/api/home-calendar/events"}?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`,
           { credentials: "include", signal },
         );
         if (!response.ok) throw new Error("Unable to load calendars");
         const data = (await response.json()) as {
-          events: Event[];
+          events: (Event & { calendar?: string })[];
           calendars: CalendarInfo[];
-          errors: Owner[];
-          connected: Record<Owner, boolean>;
+          errors?: Owner[];
+          connected?: Record<Owner, boolean>;
         };
         if (signal?.aborted) return;
-        setEvents(data.events);
-        setCalendars(data.calendars);
+        setEvents(personal ? data.events.map(e => ({ ...e, owner: "gideon" as Owner })) : data.events);
+        setCalendars(personal ? data.calendars.map(c => ({ ...c, owner: "gideon" as Owner })) : data.calendars);
         setConnections((prev) => ({
-          gideon: { ...prev.gideon, connected: data.connected.gideon },
-          maggie: { ...prev.maggie, connected: data.connected.maggie },
+          gideon: { ...prev.gideon, connected: data.connected?.gideon ?? prev.gideon.connected },
+          maggie: { ...prev.maggie, connected: data.connected?.maggie ?? prev.maggie.connected },
         }));
         setStatus(
-          data.errors.length
-            ? `Could not refresh ${data.errors.map(ownerName).join(" and ")}'s calendar.`
+          (data.errors?.length ?? 0)
+            ? `Could not refresh ${(data.errors || []).map(ownerName).join(" and ")}'s calendar.`
             : "",
         );
         setLastSync(new Date());
@@ -291,7 +299,7 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [range.from, range.to],
+    [range.from, range.to, personal],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -328,20 +336,20 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
       const next = old.includes(id)
         ? old.filter((x) => x !== id)
         : [...old, id];
-      localStorage.setItem("nexus-home-hidden", JSON.stringify(next));
+      localStorage.setItem(personal ? "nexus-calendar-hidden" : "nexus-home-hidden", JSON.stringify(next));
       return next;
     });
   const visible = useMemo(
     () =>
       mergeSharedEvents(
         events.filter(
-          (e) => owners.includes(e.owner) && !hidden.includes(e.calendarId),
+          (e) => (personal || owners.includes(e.owner)) && !hidden.includes(e.calendarId),
         ),
       ).sort(
         (a, b) =>
           Number(b.allDay) - Number(a.allDay) || a.start.localeCompare(b.start),
       ),
-    [events, owners, hidden],
+    [events, owners, hidden, personal],
   );
   const byDay = useMemo(() => {
     const result = new Map<string, Event[]>();
@@ -351,6 +359,13 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
     }
     return result;
   }, [visible]);
+  // Keep an unattended display on the current day after midnight.
+  useEffect(() => {
+    if (followToday && selected !== key(now)) {
+      setSelected(key(now));
+      setCursor(now);
+    }
+  }, [followToday, now, selected]);
   const selectedDate = new Date(`${selected}T12:00:00`);
   const isTodaySelected = selected === key(now);
   const selectedEvents = (byDay.get(selected) || []).filter((event) => {
@@ -377,6 +392,7 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
       setCursor((d) => new Date(d.getFullYear(), d.getMonth() + dir, 1));
     else {
       const next = addDays(selectedDate, 7 * dir);
+      setFollowToday(false);
       setSelected(key(next));
       setCursor(next);
     }
@@ -385,8 +401,10 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
     const d = new Date();
     setCursor(d);
     setSelected(key(d));
+    setFollowToday(true);
   };
   const setDay = (d: Date) => {
+    setFollowToday(key(d) === todayKey());
     setSelected(key(d));
     setCursor(d);
   };
@@ -402,7 +420,7 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
     setBusy(true);
     setStatus("");
     try {
-      const response = await fetch("/api/home-calendar/connection", {
+      const response = await fetch(personal ? "/api/calendar/connection" : "/api/home-calendar/connection", {
         method: "POST",
         credentials: "include",
         headers: { "Content-Type": "application/json" },
@@ -448,9 +466,9 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
     <div className="home-display" data-theme={theme}>
       <header className="hd-header">
         <div className="hd-brand">
-          <span className="hd-kicker">NEXUS / AT HOME</span>
+          <span className="hd-kicker">{personal ? "NEXUS / CALENDAR" : "NEXUS / AT HOME"}</span>
           <h1>
-            Our calendar<span className="hd-accent">.</span>
+            {personal ? "Your calendar" : "Our calendar"}<span className="hd-accent">.</span>
           </h1>
           <p>
             {now.toLocaleDateString("en-US", {
@@ -484,6 +502,7 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
           >
             <Settings2 size={19} />
           </button>
+
           <button
             onClick={() => void enterFullscreen()}
             title={fullscreen ? "Exit fullscreen" : "Fullscreen"}
@@ -516,7 +535,7 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
           </h2>
         </div>
         <div className="hd-options">
-          <div className="hd-people">
+          {!personal && <div className="hd-people">
             {(["gideon", "maggie"] as Owner[]).map((owner) => (
               <button
                 key={owner}
@@ -528,7 +547,7 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
                 {ownerName(owner)}
               </button>
             ))}
-          </div>
+          </div>}
           <div className="hd-switch">
             <button
               className={view === "month" ? "active" : ""}
@@ -593,6 +612,9 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
                                 key={event.id}
                                 className={`hd-all-day-event ${eventClass(event)}`}
                                 title={event.title}
+                                role="button" tabIndex={0}
+                                onClick={(e) => { e.stopPropagation(); setDetail(event); }}
+                                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetail(event); } }}
                               >
                                 {event.title}
                               </div>
@@ -606,6 +628,9 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
                               <div
                                 key={event.id}
                                 className={`hd-time-event ${eventClass(event)}`}
+                                role="button" tabIndex={0}
+                                onClick={(e) => { e.stopPropagation(); setDetail(event); }}
+                                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setDetail(event); } }}
                                 style={{
                                   ...placement,
                                   ...(new Date(event.end).getTime() -
@@ -625,7 +650,6 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
                                           display: "block",
                                           fontSize: "10px",
                                           lineHeight: "13px",
-                                          whiteSpace: "nowrap",
                                           overflow: "hidden",
                                           textOverflow: "ellipsis",
                                         }
@@ -720,12 +744,15 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
               })}
             </p>
           </div>
-          <div className="hd-agenda-list">
+          <div className={`hd-agenda-list ${selectedEvents.length > 12 ? "hd-agenda-dense" : selectedEvents.length > 7 ? "hd-agenda-compact" : ""}`} style={{"--hd-agenda-count": Math.max(1, selectedEvents.length)} as CSSProperties}>
             {selectedEvents.length ? (
               selectedEvents.map((event) => (
                 <article
                   className={`hd-agenda-event ${eventClass(event)}`}
                   key={event.id}
+                  role="button" tabIndex={0}
+                  onClick={() => setDetail(event)}
+                  onKeyDown={(e) => { if (e.key === "Enter") setDetail(event); }}
                 >
                   <div className="hd-agenda-time">
                     <Clock3 size={13} />
@@ -734,7 +761,6 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
                       : eventTime(event)}
                   </div>
                   <h3>{event.title}</h3>
-                  <span>{eventOwnerLabel(event)}</span>
                 </article>
               ))
             ) : (
@@ -754,11 +780,20 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
             )}
           </div>
           <div className="hd-agenda-bottom">
-            <span className="hd-person-dot gideon" /> Gideon{" "}
-            <span className="hd-person-dot maggie" /> Maggie
+            <span className="hd-person-dot gideon" /> Gideon
+            {!personal && <><span className="hd-person-dot maggie" /> Maggie</>}
           </div>
         </aside>
       </div>
+      {detail && <div className="hd-detail-backdrop" onClick={() => setDetail(null)}>
+        <section className={`hd-detail ${eventClass(detail)}`} role="dialog" aria-modal="true" aria-label="Event details" onClick={e => e.stopPropagation()}>
+          <button className="hd-detail-close" onClick={() => setDetail(null)} aria-label="Close event details"><X size={19}/></button>
+          <span className="hd-kicker">{eventOwnerLabel(detail)}</span>
+          <h2>{detail.title}</h2>
+          <p>{detail.allDay ? "All day" : `${new Date(detail.start).toLocaleString('en-US', { weekday:'long', month:'long', day:'numeric', hour:'numeric', minute:'2-digit' })} – ${new Date(detail.end).toLocaleTimeString('en-US', {hour:'numeric', minute:'2-digit'})}`}</p>
+          <small>Read-only calendar event</small>
+        </section>
+      </div>}
       {settings && (
         <div className="hd-settings">
           <div className="hd-settings-top">
@@ -771,9 +806,7 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
             </button>
           </div>
           <p>
-            This display uses the iCloud connection already saved to your Nexus
-            account for Gideon. Maggie can connect her own iCloud with her
-            permission. Both calendars are read-only.
+            {personal ? "Your personal iCloud calendars are read-only." : "This display uses your saved iCloud connection and Maggie’s connection, with her permission. Both calendars are read-only."}
           </p>
           <div className="hd-connection">
             <strong>Gideon</strong>
@@ -783,15 +816,15 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
                 : "Not connected · Set up under Calendar"}
             </span>
           </div>
-          <div className="hd-connection">
+          {!personal && <div className="hd-connection">
             <strong>Maggie</strong>
             <span>
               {connections.maggie.connected
                 ? `Connected · ${connections.maggie.email || "iCloud"}`
                 : "Not connected"}
             </span>
-          </div>
-          {!connections.maggie.connected ? (
+          </div>}
+          {!personal && (!connections.maggie.connected ? (
             <div className="hd-connect-form">
               <label>
                 Apple Account email
@@ -828,7 +861,12 @@ export default function HomeDisplay({ theme }: { theme: "light" | "dark" }) {
             >
               Disconnect Maggie
             </button>
-          )}
+          ))}
+          {personal && !connections.gideon.connected && <div className="hd-connect-form">
+            <label>Apple Account email<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} /></label>
+            <label>App-specific password<input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
+            <button disabled={busy || !email || !password} onClick={() => void saveMaggie()}>{busy ? "Connecting…" : "Connect my iCloud"}</button>
+          </div>}
           <h3>Individual calendars</h3>
           {calendars.length ? (
             calendars.map((calendar) => (

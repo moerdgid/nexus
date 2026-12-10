@@ -26,7 +26,20 @@ function scheduledTheme(date: Date): 'light' | 'dark' {
 function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => scheduledTheme(new Date()))
   const [manualTheme, setManualTheme] = useState<'light' | 'dark' | null>(null)
-  const [activePage, setActivePage] = useState('Home')
+  const routes: Record<string, string> = { '/': 'Home', '/calendar': 'Calendar', '/home-display': 'Home Display', '/projects': 'Projects', '/services': 'Services', '/fulcrum': 'Fulcrum', '/bookmarks': 'Bookmarks' }
+  const paths: Record<string, string> = Object.fromEntries(Object.entries(routes).map(([path, name]) => [name, path]))
+  const [activePage, setActivePage] = useState(() => routes[window.location.pathname.replace(/\/$/, '') || '/'] || 'Home')
+  const navigate = (page: string) => {
+    window.history.pushState({}, '', (paths[page] || '/'))
+    setActivePage(page)
+  }
+  useEffect(() => {
+    const onPop = () => {
+      setActivePage(routes[window.location.pathname.replace(/\/$/, '') || '/'] || 'Home')
+    }
+    window.addEventListener('popstate', onPop)
+    return () => window.removeEventListener('popstate', onPop)
+  }, [])
   const [user, setUser] = useState<UserProfile | null>(null)
   const [authLoading, setAuthLoading] = useState(true)
   const [bookmarkCategories, setBookmarkCategories] = useState<BookmarkCategory[]>([])
@@ -118,7 +131,7 @@ function App() {
     <div data-theme={theme} className="app">
       <div className="app-frame">
         <header className="site-header">
-          <button className="logo-button" onClick={() => setActivePage('Home')} aria-label="Go to Home">
+          <button className="logo-button" onClick={() => navigate('Home')} aria-label="Go to Home">
             <img src={theme === 'dark' ? '/nexus-header-dark.svg' : '/nexus-header-light.svg'} alt="Nexus" className="header-logo" />
           </button>
           <span className="header-identity">A Fulcrum project</span>
@@ -131,7 +144,7 @@ function App() {
           </div>
         </header>
         <div className="app-body">
-          <Sidebar activePage={activePage} onPageChange={setActivePage} />
+          <Sidebar activePage={activePage} onPageChange={navigate} />
           <main className="main-content">
             {!['Calendar', 'Home Display'].includes(activePage) && <section className="hero" aria-labelledby="page-title">
               <div className="hero-copy">
@@ -139,7 +152,7 @@ function App() {
                 <h1 id="page-title">{pageTitle}</h1>
                 <p>{pageDescription}</p>
                 <div className="hero-actions">
-                  <button className="primary-action" onClick={() => setActivePage(isManaging ? 'Home' : 'Bookmarks')}>
+                  <button className="primary-action" onClick={() => navigate(isManaging ? 'Home' : 'Bookmarks')}>
                     <SlidersHorizontal size={16} />{isManaging ? 'Return to dashboard' : 'Manage bookmarks'}<ArrowUpRight size={15} />
                   </button>
                 </div>
@@ -154,10 +167,10 @@ function App() {
               <div className="section-bar-title"><span>{isManaging ? 'Edit your bookmarks' : activePage === 'Home' ? 'Saved bookmarks' : activePage}</span></div>
               <span className="section-meta">{bookmarkCategories.length} categories <span className="meta-separator">·</span> {linkCount} links</span>
             </div>}
-            {activePage === 'Calendar' ? <Calendar /> : activePage === 'Home Display' ? <HomeDisplay theme={theme} /> : isManaging ? <BookmarkManager categories={bookmarkCategories} onChanged={loadBookmarks} /> : activePage === 'Home' ? <>
+            {activePage === 'Calendar' ? <Calendar theme={theme} /> : activePage === 'Home Display' ? <HomeDisplay theme={theme} /> : isManaging ? <BookmarkManager categories={bookmarkCategories} onChanged={loadBookmarks} /> : activePage === 'Home' ? <>
               {bookmarkError && <p className="inline-error" role="alert">{bookmarkError}</p>}
-              {bookmarkCategories.length ? <div className="category-grid">{bookmarkCategories.map((category, index) => <LinkCategory key={category.id} title={category.name} links={category.links} index={index + 1} />)}</div> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Start your collection</h2><p>Build your directory by adding a category and a few favorite links.</p><button className="text-action" onClick={() => setActivePage('Bookmarks')}>Create your first category <ArrowUpRight size={16} /></button></div>}
-            </> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Coming soon</h2><p>This part of Nexus is reserved for a future update. Your bookmarks are waiting on Home.</p><button className="text-action" onClick={() => setActivePage('Home')}>Back to Home <ArrowUpRight size={16} /></button></div>}
+              {bookmarkCategories.length ? <div className="category-grid">{bookmarkCategories.map((category, index) => <LinkCategory key={category.id} title={category.name} links={category.links} index={index + 1} />)}</div> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Start your collection</h2><p>Build your directory by adding a category and a few favorite links.</p><button className="text-action" onClick={() => navigate('Bookmarks')}>Create your first category <ArrowUpRight size={16} /></button></div>}
+            </> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Coming soon</h2><p>This part of Nexus is reserved for a future update. Your bookmarks are waiting on Home.</p><button className="text-action" onClick={() => navigate('Home')}>Back to Home <ArrowUpRight size={16} /></button></div>}
             <footer className="site-footer"><span>Nexus · A Fulcrum project</span><span>Made for the everyday</span></footer>
           </main>
         </div>
