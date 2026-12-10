@@ -180,9 +180,11 @@ const eventOwnerLabel = (event: Event) =>
   event.shared ? "Gideon & Maggie" : ownerName(event.owner);
 const eventClass = (event: Event) => (event.shared ? "shared" : event.owner);
 
-export default function HomeDisplay({ theme, mode = "household" }: {
+export default function HomeDisplay({ theme, mode = "household", personalOwner = "gideon", personalName = "Gideon" }: {
   theme: "light" | "dark";
   mode?: "personal" | "household";
+  personalOwner?: Owner;
+  personalName?: string;
 }) {
   const personal = mode === "personal";
   const [now, setNow] = useState(new Date());
@@ -280,8 +282,8 @@ export default function HomeDisplay({ theme, mode = "household" }: {
           connected?: Record<Owner, boolean>;
         };
         if (signal?.aborted) return;
-        setEvents(personal ? data.events.map(e => ({ ...e, owner: "gideon" as Owner })) : data.events);
-        setCalendars(personal ? data.calendars.map(c => ({ ...c, owner: "gideon" as Owner })) : data.calendars);
+        setEvents(personal ? data.events.map(e => ({ ...e, owner: personalOwner })) : data.events);
+        setCalendars(personal ? data.calendars.map(c => ({ ...c, owner: personalOwner })) : data.calendars);
         setConnections((prev) => ({
           gideon: { ...prev.gideon, connected: data.connected?.gideon ?? prev.gideon.connected },
           maggie: { ...prev.maggie, connected: data.connected?.maggie ?? prev.maggie.connected },
@@ -299,7 +301,7 @@ export default function HomeDisplay({ theme, mode = "household" }: {
         if (!signal?.aborted) setLoading(false);
       }
     },
-    [range.from, range.to, personal],
+    [range.from, range.to, personal, personalOwner],
   );
   useEffect(() => {
     const controller = new AbortController();
@@ -780,7 +782,7 @@ export default function HomeDisplay({ theme, mode = "household" }: {
             )}
           </div>
           <div className="hd-agenda-bottom">
-            <span className="hd-person-dot gideon" /> Gideon
+            <span className={`hd-person-dot ${personal ? personalOwner : "gideon"}`} /> {personal ? personalName : "Gideon"}
             {!personal && <><span className="hd-person-dot maggie" /> Maggie</>}
           </div>
         </aside>
@@ -809,7 +811,7 @@ export default function HomeDisplay({ theme, mode = "household" }: {
             {personal ? "Your personal iCloud calendars are read-only." : "This display uses your saved iCloud connection and Maggie’s connection, with her permission. Both calendars are read-only."}
           </p>
           <div className="hd-connection">
-            <strong>Gideon</strong>
+            <strong>{personal ? personalName : "Gideon"}</strong>
             <span>
               {connections.gideon.connected
                 ? `Connected · ${connections.gideon.email || "iCloud"}`
@@ -877,7 +879,7 @@ export default function HomeDisplay({ theme, mode = "household" }: {
                   onChange={() => toggleCalendar(calendar.id)}
                 />
                 <span className={`hd-person-dot ${calendar.owner}`} />
-                {ownerName(calendar.owner)} · {calendar.name}
+                {personal ? personalName : ownerName(calendar.owner)} · {calendar.name}
               </label>
             ))
           ) : (

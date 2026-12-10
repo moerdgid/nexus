@@ -11,7 +11,8 @@
     "typecheck": "npm run typecheck --prefix worker && npm run build --prefix frontend",
     "db:local": "wrangler d1 migrations apply nexus-db --local",
     "db:remote": "wrangler d1 migrations apply nexus-db --remote",
-    "deploy": "npm run build && wrangler deploy"
+    "deploy": "npm run build && wrangler deploy",
+    "user:create": "node worker/scripts/create-user.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0",

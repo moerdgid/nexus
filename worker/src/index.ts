@@ -1,322 +1,606 @@
-import { Hono } from 'hono'
-import { drizzle } from 'drizzle-orm/d1'
-import { and, asc, eq, sql } from 'drizzle-orm'
-import { categories, bookmarks, users } from './db/schema'
-import { createAuth, type Env } from './auth'
-import { getICloudEvents } from './icloud'
-import { encryptCalendarPassword, decryptCalendarPassword } from './calendar-crypto'
+import { Hono } from "hono";
+import { drizzle } from "drizzle-orm/d1";
+import { and, asc, eq, sql } from "drizzle-orm";
+import { categories, bookmarks, users } from "./db/schema";
+import { createAuth, type Env } from "./auth";
+import { getICloudEvents } from "./icloud";
+import {
+  encryptCalendarPassword,
+  decryptCalendarPassword,
+} from "./calendar-crypto";
 
-const app = new Hono<{ Bindings: Env }>()
+const app = new Hono<{ Bindings: Env }>();
 
 // Better Auth handles password hashing, session cookies, and CSRF protections.
-app.on(['GET', 'POST'], '/api/auth/*', (c) => {
-  return createAuth(c.env, new URL(c.req.url).origin).handler(c.req.raw)
-})
+app.on(["GET", "POST"], "/api/auth/*", (c) => {
+  return createAuth(c.env, new URL(c.req.url).origin).handler(c.req.raw);
+});
 
 async function identity(c: { env: Env; req: { raw: Request; url: string } }) {
-  const auth = createAuth(c.env, new URL(c.req.url).origin)
-  const session = await auth.api.getSession({ headers: c.req.raw.headers })
-  if (!session) return null
-  const db = drizzle(c.env.DB)
+  const auth = createAuth(c.env, new URL(c.req.url).origin);
+  const session = await auth.api.getSession({ headers: c.req.raw.headers });
+  if (!session) return null;
+  const db = drizzle(c.env.DB);
   // Maintain a Nexus profile with the same ID as the Better Auth user.
-  await db.insert(users).values({
-    id: session.user.id,
-    email: session.user.email,
-    displayName: session.user.name || session.user.email,
-  }).onConflictDoNothing()
-  return session.user
+  await db
+    .insert(users)
+    .values({
+      id: session.user.id,
+      email: session.user.email,
+      displayName: session.user.name || session.user.email,
+    })
+    .onConflictDoNothing();
+  return session.user;
 }
 
-app.get('/api/me', async (c) => {
-  const person = await identity(c)
-  if (!person) return c.json({ error: 'Unauthorized' }, 401)
+app.get("/api/me", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
   return c.json({
     id: person.id,
     email: person.email,
     displayName: person.name,
-    isAdministrator: !!c.env.ADMIN_EMAIL && person.email.toLowerCase() === c.env.ADMIN_EMAIL.toLowerCase(),
-  })
-})
+    isAdministrator:
+      !!c.env.ADMIN_EMAIL &&
+      person.email.toLowerCase() === c.env.ADMIN_EMAIL.toLowerCase(),
+  });
+});
 
-app.get('/api/status', async (c) => {
-  const db = drizzle(c.env.DB)
-  const result = await db.get<{ value: number }>(sql`SELECT 1 AS value`)
-  return c.json({ application: 'Nexus', status: 'online', database: result?.value === 1 ? 'connected' : 'error' })
-})
+app.get("/api/status", async (c) => {
+  const db = drizzle(c.env.DB);
+  const result = await db.get<{ value: number }>(sql`SELECT 1 AS value`);
+  return c.json({
+    application: "Nexus",
+    status: "online",
+    database: result?.value === 1 ? "connected" : "error",
+  });
+});
 
 // Calendar connections are scoped to the authenticated Better Auth user ID.
 async function calendarConnection(c: { env: Env }, userId: string) {
-  const row = await c.env.DB.prepare('SELECT email, encrypted_password FROM calendar_connections WHERE user_id = ?').bind(userId).first<{email:string;encrypted_password:string}>()
+  const row = await c.env.DB.prepare(
+    "SELECT email, encrypted_password FROM calendar_connections WHERE user_id = ?",
+  )
+    .bind(userId)
+    .first<{ email: string; encrypted_password: string }>();
   if (row) {
-    if (!c.env.CALENDAR_ENCRYPTION_KEY) throw new Error('Calendar encryption key is not configured')
-    return { email: row.email, password: await decryptCalendarPassword(row.encrypted_password, c.env.CALENDAR_ENCRYPTION_KEY) }
+    if (!c.env.CALENDAR_ENCRYPTION_KEY)
+      throw new Error("Calendar encryption key is not configured");
+    return {
+      email: row.email,
+      password: await decryptCalendarPassword(
+        row.encrypted_password,
+        c.env.CALENDAR_ENCRYPTION_KEY,
+      ),
+    };
   }
-  return null
+  return null;
 }
 
-app.get('/api/calendar/connection', async c => {
-  const person = await identity(c)
-  if (!person) return c.json({error:'Unauthorized'},401)
-  const row = await c.env.DB.prepare('SELECT email FROM calendar_connections WHERE user_id = ?').bind(person.id).first<{email:string}>()
-  return c.json({ connected: !!row, email: row?.email ?? null })
-})
+app.get("/api/calendar/connection", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const row = await c.env.DB.prepare(
+    "SELECT email FROM calendar_connections WHERE user_id = ?",
+  )
+    .bind(person.id)
+    .first<{ email: string }>();
+  return c.json({ connected: !!row, email: row?.email ?? null });
+});
 
-app.post('/api/calendar/connection', async c => {
-  const person = await identity(c)
-  if (!person) return c.json({error:'Unauthorized'},401)
-  if (!c.env.CALENDAR_ENCRYPTION_KEY) return c.json({error:'Calendar encryption key not configured'},503)
-  const body = await c.req.json().catch(()=>null) as {email?:unknown;password?:unknown}|null
-  const email = typeof body?.email === 'string' ? body.email.trim() : ''
-  const password = typeof body?.password === 'string' ? body.password : ''
-  if (!email || email.length > 254 || !email.includes('@') || !password || password.length > 256) return c.json({error:'Invalid iCloud credentials'},400)
+app.post("/api/calendar/connection", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  if (!c.env.CALENDAR_ENCRYPTION_KEY)
+    return c.json({ error: "Calendar encryption key not configured" }, 503);
+  const body = (await c.req.json().catch(() => null)) as {
+    email?: unknown;
+    password?: unknown;
+  } | null;
+  const email = typeof body?.email === "string" ? body.email.trim() : "";
+  const password = typeof body?.password === "string" ? body.password : "";
+  if (
+    !email ||
+    email.length > 254 ||
+    !email.includes("@") ||
+    !password ||
+    password.length > 256
+  )
+    return c.json({ error: "Invalid iCloud credentials" }, 400);
   // Verify credentials before persisting. A failed connection cannot replace a working one.
-  try { await getICloudEvents(email,password,new Date(),new Date(Date.now()+86400000)) }
-  catch { return c.json({error:'Could not verify iCloud connection'},400) }
-  const encrypted = await encryptCalendarPassword(password,c.env.CALENDAR_ENCRYPTION_KEY)
-  await c.env.DB.prepare('INSERT INTO calendar_connections (user_id,email,encrypted_password) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email, encrypted_password=excluded.encrypted_password')
-    .bind(person.id,email,encrypted).run()
-  return c.json({connected:true,email})
-})
-
-app.delete('/api/calendar/connection', async c => {
-  const person = await identity(c)
-  if (!person) return c.json({error:'Unauthorized'},401)
-  await c.env.DB.prepare('DELETE FROM calendar_connections WHERE user_id = ?').bind(person.id).run()
-  return c.json({disconnected:true})
-})
-
-app.get('/api/calendar/events', async c => {
-  const person = await identity(c)
-  if (!person) return c.json({error:'Unauthorized'},401)
-  const from = new Date(c.req.query('from') || '')
-  const to = new Date(c.req.query('to') || '')
-  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || to <= from || to.getTime()-from.getTime()>65*86400000)
-    return c.json({error:'Supply a valid date range of up to 65 days'},400)
-  c.header('Cache-Control','private, no-store')
   try {
-    const connection = await calendarConnection(c,person.id)
-    if (!connection) return c.json({events:[],calendars:[],connected:false})
-    const result = await getICloudEvents(connection.email,connection.password,from,to)
-    return c.json({...result,connected:true})
-  } catch(error) {
-    console.error('iCloud calendar sync failed:',error instanceof Error ? error.message : 'Unknown error')
-    return c.json({error:'Unable to sync iCloud Calendar'},502)
+    await getICloudEvents(
+      email,
+      password,
+      new Date(),
+      new Date(Date.now() + 86400000),
+    );
+  } catch {
+    return c.json({ error: "Could not verify iCloud connection" }, 400);
   }
-})
+  const encrypted = await encryptCalendarPassword(
+    password,
+    c.env.CALENDAR_ENCRYPTION_KEY,
+  );
+  await c.env.DB.prepare(
+    "INSERT INTO calendar_connections (user_id,email,encrypted_password) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email, encrypted_password=excluded.encrypted_password",
+  )
+    .bind(person.id, email, encrypted)
+    .run();
+  return c.json({ connected: true, email });
+});
+
+app.delete("/api/calendar/connection", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  await c.env.DB.prepare("DELETE FROM calendar_connections WHERE user_id = ?")
+    .bind(person.id)
+    .run();
+  return c.json({ disconnected: true });
+});
+
+app.get("/api/calendar/events", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const from = new Date(c.req.query("from") || "");
+  const to = new Date(c.req.query("to") || "");
+  if (
+    !Number.isFinite(from.getTime()) ||
+    !Number.isFinite(to.getTime()) ||
+    to <= from ||
+    to.getTime() - from.getTime() > 65 * 86400000
+  )
+    return c.json({ error: "Supply a valid date range of up to 65 days" }, 400);
+  c.header("Cache-Control", "private, no-store");
+  try {
+    const connection = await calendarConnection(c, person.id);
+    if (!connection)
+      return c.json({ events: [], calendars: [], connected: false });
+    const result = await getICloudEvents(
+      connection.email,
+      connection.password,
+      from,
+      to,
+    );
+    return c.json({ ...result, connected: true });
+  } catch (error) {
+    console.error(
+      "iCloud calendar sync failed:",
+      error instanceof Error ? error.message : "Unknown error",
+    );
+    return c.json({ error: "Unable to sync iCloud Calendar" }, 502);
+  }
+});
 
 // A second, explicitly authorized iCloud connection for a household display.
 // Only the signed-in Nexus account that saved it can retrieve its events.
-app.get('/api/home-calendar/connection', async c => {
-  const person = await identity(c)
-  if (!person) return c.json({error:'Unauthorized'},401)
-  const row = await c.env.DB.prepare('SELECT email FROM household_calendar_connections WHERE user_id = ?').bind(person.id).first<{email:string}>()
-  return c.json({connected:!!row,email:row?.email ?? null})
-})
-app.post('/api/home-calendar/connection', async c => {
-  const person = await identity(c)
-  if (!person) return c.json({error:'Unauthorized'},401)
-  if (!c.env.CALENDAR_ENCRYPTION_KEY) return c.json({error:'Calendar encryption key not configured'},503)
-  const body = await c.req.json().catch(()=>null) as {email?:unknown;password?:unknown}|null
-  const email = typeof body?.email === 'string' ? body.email.trim() : ''
-  const password = typeof body?.password === 'string' ? body.password : ''
-  if (!email || email.length > 254 || !email.includes('@') || !password || password.length > 256) return c.json({error:'Invalid iCloud credentials'},400)
-  try { await getICloudEvents(email,password,new Date(),new Date(Date.now()+86400000)) }
-  catch { return c.json({error:'Could not verify iCloud connection'},400) }
-  const encrypted = await encryptCalendarPassword(password,c.env.CALENDAR_ENCRYPTION_KEY)
-  await c.env.DB.prepare('INSERT INTO household_calendar_connections (user_id,email,encrypted_password) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email, encrypted_password=excluded.encrypted_password').bind(person.id,email,encrypted).run()
-  return c.json({connected:true,email})
-})
-app.delete('/api/home-calendar/connection', async c => {
-  const person = await identity(c)
-  if (!person) return c.json({error:'Unauthorized'},401)
-  await c.env.DB.prepare('DELETE FROM household_calendar_connections WHERE user_id = ?').bind(person.id).run()
-  return c.json({disconnected:true})
-})
-app.get('/api/home-calendar/events', async c => {
-  const person = await identity(c)
-  if (!person) return c.json({error:'Unauthorized'},401)
-  const from = new Date(c.req.query('from') || '')
-  const to = new Date(c.req.query('to') || '')
-  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime()) || to <= from || to.getTime()-from.getTime()>65*86400000)
-    return c.json({error:'Supply a valid date range of up to 65 days'},400)
-  c.header('Cache-Control','private, no-store')
+app.get("/api/home-calendar/connection", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const row = await c.env.DB.prepare(
+    "SELECT email FROM household_calendar_connections WHERE user_id = ?",
+  )
+    .bind(person.id)
+    .first<{ email: string }>();
+  return c.json({ connected: !!row, email: row?.email ?? null });
+});
+app.post("/api/home-calendar/connection", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  if (!c.env.CALENDAR_ENCRYPTION_KEY)
+    return c.json({ error: "Calendar encryption key not configured" }, 503);
+  const body = (await c.req.json().catch(() => null)) as {
+    email?: unknown;
+    password?: unknown;
+  } | null;
+  const email = typeof body?.email === "string" ? body.email.trim() : "";
+  const password = typeof body?.password === "string" ? body.password : "";
+  if (
+    !email ||
+    email.length > 254 ||
+    !email.includes("@") ||
+    !password ||
+    password.length > 256
+  )
+    return c.json({ error: "Invalid iCloud credentials" }, 400);
+  try {
+    await getICloudEvents(
+      email,
+      password,
+      new Date(),
+      new Date(Date.now() + 86400000),
+    );
+  } catch {
+    return c.json({ error: "Could not verify iCloud connection" }, 400);
+  }
+  const encrypted = await encryptCalendarPassword(
+    password,
+    c.env.CALENDAR_ENCRYPTION_KEY,
+  );
+  await c.env.DB.prepare(
+    "INSERT INTO household_calendar_connections (user_id,email,encrypted_password) VALUES (?,?,?) ON CONFLICT(user_id) DO UPDATE SET email=excluded.email, encrypted_password=excluded.encrypted_password",
+  )
+    .bind(person.id, email, encrypted)
+    .run();
+  return c.json({ connected: true, email });
+});
+app.delete("/api/home-calendar/connection", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  await c.env.DB.prepare(
+    "DELETE FROM household_calendar_connections WHERE user_id = ?",
+  )
+    .bind(person.id)
+    .run();
+  return c.json({ disconnected: true });
+});
+app.get("/api/home-calendar/events", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const from = new Date(c.req.query("from") || "");
+  const to = new Date(c.req.query("to") || "");
+  if (
+    !Number.isFinite(from.getTime()) ||
+    !Number.isFinite(to.getTime()) ||
+    to <= from ||
+    to.getTime() - from.getTime() > 65 * 86400000
+  )
+    return c.json({ error: "Supply a valid date range of up to 65 days" }, 400);
+  c.header("Cache-Control", "private, no-store");
   try {
     const [own, other] = await Promise.all([
-      calendarConnection(c,person.id),
-      c.env.DB.prepare('SELECT email,encrypted_password FROM household_calendar_connections WHERE user_id = ?').bind(person.id).first<{email:string;encrypted_password:string}>()
-    ])
-    const connections = [
-      own && {owner:'gideon',email:own.email,password:own.password},
-      other && {owner:'maggie',email:other.email,password:await decryptCalendarPassword(other.encrypted_password,c.env.CALENDAR_ENCRYPTION_KEY)}
-    ].filter((x): x is {owner:string;email:string;password:string} => !!x)
-    const results = await Promise.allSettled(connections.map(async connection => ({
-      owner:connection.owner,
-      ...await getICloudEvents(connection.email,connection.password,from,to)
-    })))
-    const events: Array<ReturnType<typeof getICloudEvents> extends Promise<infer R> ? R['events'][number] & {owner:string} : never> = []
-    const calendars: {id:string;name:string;owner:string}[] = []
-    const errors:string[] = []
-    results.forEach((result,index) => {
-      if (result.status==='rejected') {errors.push(connections[index].owner);return}
-      const {owner} = result.value
-      events.push(...result.value.events.map(event=>({...event,id:`${owner}:${event.id}`,calendarId:`${owner}:${event.calendarId}`,owner})))
-      calendars.push(...result.value.calendars.map(calendar=>({...calendar,id:`${owner}:${calendar.id}`,owner})))
-    })
-    return c.json({events,calendars,errors,connected:{gideon:!!own,maggie:!!other}})
-  } catch(error) {
-    console.error('Household calendar sync failed:',error instanceof Error?error.message:'Unknown error')
-    return c.json({error:'Unable to sync household calendar'},502)
-  }
-})
+      calendarConnection(c, person.id),
+      c.env.DB.prepare(
+        "SELECT email,encrypted_password FROM household_calendar_connections WHERE user_id = ?",
+      )
+        .bind(person.id)
+        .first<{ email: string; encrypted_password: string }>(),
+    ]);
+    const encryptionKey = c.env.CALENDAR_ENCRYPTION_KEY;
 
-app.get('/api/links', async (c) => {
-  const person = await identity(c)
-  if (!person) return c.json({ error: 'Unauthorized' }, 401)
-  const db = drizzle(c.env.DB)
-  const rows = await db.select().from(categories)
-    .where(eq(categories.userId, person.id)).orderBy(asc(categories.displayOrder), asc(categories.id))
-  const result = await Promise.all(rows.map(async (category) => ({
-    id: category.id,
-    name: category.name,
-    displayOrder: category.displayOrder,
-    links: await db.select({ id: bookmarks.id, title: bookmarks.title, url: bookmarks.url,
-      icon: bookmarks.icon, displayOrder: bookmarks.displayOrder })
-      .from(bookmarks).where(eq(bookmarks.categoryId, category.id))
-      .orderBy(asc(bookmarks.displayOrder), asc(bookmarks.id)),
-  })))
-  return c.json(result)
-})
+    if (!encryptionKey) {
+      return c.json(
+        { error: "Calendar encryption key is not configured" },
+        500
+      );
+    }
+    const connections = [
+      own && { owner: "gideon", email: own.email, password: own.password },
+      other && {
+        owner: "maggie",
+        email: other.email,
+        password: await decryptCalendarPassword(
+          other.encrypted_password,
+          encryptionKey,
+        ),
+      },
+    ].filter(
+      (x): x is { owner: string; email: string; password: string } => !!x,
+    );
+    const results = await Promise.allSettled(
+      connections.map(async (connection) => ({
+        owner: connection.owner,
+        ...(await getICloudEvents(
+          connection.email,
+          connection.password,
+          from,
+          to,
+        )),
+      })),
+    );
+    type ICloudEvent = Awaited<ReturnType<typeof getICloudEvents>>['events'][number]
+
+const events: Array<ICloudEvent & { owner: string }> = []
+    const calendars: { id: string; name: string; owner: string }[] = [];
+    const errors: string[] = [];
+    results.forEach((result, index) => {
+      if (result.status === "rejected") {
+        errors.push(connections[index].owner);
+        return;
+      }
+      const { owner } = result.value;
+      events.push(
+        ...result.value.events.map((event) => ({
+          ...event,
+          id: `${owner}:${event.id}`,
+          calendarId: `${owner}:${event.calendarId}`,
+          owner,
+        })),
+      );
+      calendars.push(
+        ...result.value.calendars.map((calendar) => ({
+          ...calendar,
+          id: `${owner}:${calendar.id}`,
+          owner,
+        })),
+      );
+    });
+    return c.json({
+      events,
+      calendars,
+      errors,
+      connected: { gideon: !!own, maggie: !!other },
+    });
+  } catch (error) {
+    console.error(
+      "Household calendar sync failed:",
+      error instanceof Error ? error.message : "Unknown error",
+    );
+    return c.json({ error: "Unable to sync household calendar" }, 502);
+  }
+});
+
+app.get("/api/links", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const db = drizzle(c.env.DB);
+  const rows = await db
+    .select()
+    .from(categories)
+    .where(eq(categories.userId, person.id))
+    .orderBy(asc(categories.displayOrder), asc(categories.id));
+  const result = await Promise.all(
+    rows.map(async (category) => ({
+      id: category.id,
+      name: category.name,
+      displayOrder: category.displayOrder,
+      links: await db
+        .select({
+          id: bookmarks.id,
+          title: bookmarks.title,
+          url: bookmarks.url,
+          icon: bookmarks.icon,
+          displayOrder: bookmarks.displayOrder,
+        })
+        .from(bookmarks)
+        .where(eq(bookmarks.categoryId, category.id))
+        .orderBy(asc(bookmarks.displayOrder), asc(bookmarks.id)),
+    })),
+  );
+  return c.json(result);
+});
 
 // All writes require an authenticated session and explicit ownership checks.
-app.post('/api/categories', async (c) => {
-  const person = await identity(c)
-  if (!person) return c.json({ error: 'Unauthorized' }, 401)
-  const body = await c.req.json().catch(() => null) as { name?: unknown } | null
-  const name = typeof body?.name === 'string' ? body.name.trim() : ''
-  if (!name || name.length > 80) return c.json({ error: 'Name must be 1–80 characters' }, 400)
-  const db = drizzle(c.env.DB)
-  const [last] = await db.select({ order: categories.displayOrder }).from(categories)
-    .where(eq(categories.userId, person.id)).orderBy(sql`${categories.displayOrder} DESC`).limit(1)
-  const [created] = await db.insert(categories).values({ name, userId: person.id,
-    displayOrder: (last?.order ?? -1) + 1 }).returning()
-  return c.json(created, 201)
-})
+app.post("/api/categories", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const body = (await c.req.json().catch(() => null)) as {
+    name?: unknown;
+  } | null;
+  const name = typeof body?.name === "string" ? body.name.trim() : "";
+  if (!name || name.length > 80)
+    return c.json({ error: "Name must be 1–80 characters" }, 400);
+  const db = drizzle(c.env.DB);
+  const [last] = await db
+    .select({ order: categories.displayOrder })
+    .from(categories)
+    .where(eq(categories.userId, person.id))
+    .orderBy(sql`${categories.displayOrder} DESC`)
+    .limit(1);
+  const [created] = await db
+    .insert(categories)
+    .values({ name, userId: person.id, displayOrder: (last?.order ?? -1) + 1 })
+    .returning();
+  return c.json(created, 201);
+});
 
-app.patch('/api/categories/:id', async (c) => {
-  const person = await identity(c)
-  if (!person) return c.json({ error: 'Unauthorized' }, 401)
-  const id = Number(c.req.param('id'))
-  const body = await c.req.json().catch(() => null) as { name?: unknown; displayOrder?: unknown } | null
-  if (!Number.isSafeInteger(id) || id <= 0 || !body) return c.json({ error: 'Invalid request' }, 400)
-  const changes: { name?: string; displayOrder?: number } = {}
+app.patch("/api/categories/:id", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const id = Number(c.req.param("id"));
+  const body = (await c.req.json().catch(() => null)) as {
+    name?: unknown;
+    displayOrder?: unknown;
+  } | null;
+  if (!Number.isSafeInteger(id) || id <= 0 || !body)
+    return c.json({ error: "Invalid request" }, 400);
+  const changes: { name?: string; displayOrder?: number } = {};
   if (body.name !== undefined) {
-    if (typeof body.name !== 'string' || !body.name.trim() || body.name.trim().length > 80) return c.json({ error: 'Invalid name' }, 400)
-    changes.name = body.name.trim()
+    if (
+      typeof body.name !== "string" ||
+      !body.name.trim() ||
+      body.name.trim().length > 80
+    )
+      return c.json({ error: "Invalid name" }, 400);
+    changes.name = body.name.trim();
   }
   if (body.displayOrder !== undefined) {
-    if (!Number.isSafeInteger(body.displayOrder) || (body.displayOrder as number) < 0) return c.json({ error: 'Invalid order' }, 400)
-    changes.displayOrder = body.displayOrder as number
+    if (
+      !Number.isSafeInteger(body.displayOrder) ||
+      (body.displayOrder as number) < 0
+    )
+      return c.json({ error: "Invalid order" }, 400);
+    changes.displayOrder = body.displayOrder as number;
   }
-  if (!Object.keys(changes).length) return c.json({ error: 'No changes' }, 400)
-  const db = drizzle(c.env.DB)
-  const [updated] = await db.update(categories).set(changes)
-    .where(and(eq(categories.id, id), eq(categories.userId, person.id))).returning()
-  return updated ? c.json(updated) : c.json({ error: 'Not found' }, 404)
-})
-
-app.delete('/api/categories/:id', async (c) => {
-  const person = await identity(c)
-  if (!person) return c.json({ error: 'Unauthorized' }, 401)
-  const id = Number(c.req.param('id'))
-  if (!Number.isSafeInteger(id) || id <= 0) return c.json({ error: 'Invalid ID' }, 400)
-  const db = drizzle(c.env.DB)
-  const [owned] = await db.select({ id: categories.id }).from(categories)
+  if (!Object.keys(changes).length) return c.json({ error: "No changes" }, 400);
+  const db = drizzle(c.env.DB);
+  const [updated] = await db
+    .update(categories)
+    .set(changes)
     .where(and(eq(categories.id, id), eq(categories.userId, person.id)))
-  if (!owned) return c.json({ error: 'Not found' }, 404)
+    .returning();
+  return updated ? c.json(updated) : c.json({ error: "Not found" }, 404);
+});
+
+app.delete("/api/categories/:id", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const id = Number(c.req.param("id"));
+  if (!Number.isSafeInteger(id) || id <= 0)
+    return c.json({ error: "Invalid ID" }, 400);
+  const db = drizzle(c.env.DB);
+  const [owned] = await db
+    .select({ id: categories.id })
+    .from(categories)
+    .where(and(eq(categories.id, id), eq(categories.userId, person.id)));
+  if (!owned) return c.json({ error: "Not found" }, 404);
   await db.batch([
     db.delete(bookmarks).where(eq(bookmarks.categoryId, id)),
-    db.delete(categories).where(and(eq(categories.id, id), eq(categories.userId, person.id))),
-  ])
-  return c.body(null, 204)
-})
+    db
+      .delete(categories)
+      .where(and(eq(categories.id, id), eq(categories.userId, person.id))),
+  ]);
+  return c.body(null, 204);
+});
 
 function validUrl(value: unknown): value is string {
-  if (typeof value !== 'string' || value.length > 2048) return false
-  try { const u = new URL(value); return ['http:', 'https:'].includes(u.protocol) } catch { return false }
+  if (typeof value !== "string" || value.length > 2048) return false;
+  try {
+    const u = new URL(value);
+    return ["http:", "https:"].includes(u.protocol);
+  } catch {
+    return false;
+  }
 }
 
-app.post('/api/links', async (c) => {
-  const person = await identity(c)
-  if (!person) return c.json({ error: 'Unauthorized' }, 401)
-  const body = await c.req.json().catch(() => null) as { categoryId?: unknown; title?: unknown; url?: unknown; icon?: unknown } | null
-  const categoryId = body?.categoryId
-  const title = typeof body?.title === 'string' ? body.title.trim() : ''
-  if (!Number.isSafeInteger(categoryId) || (categoryId as number) <= 0 || !title || title.length > 120 || !validUrl(body?.url))
-    return c.json({ error: 'Invalid bookmark' }, 400)
-  const icon = typeof body?.icon === 'string' && body.icon.length <= 40 ? body.icon : 'link'
-  const db = drizzle(c.env.DB)
-  const [owned] = await db.select({ id: categories.id }).from(categories)
-    .where(and(eq(categories.id, categoryId as number), eq(categories.userId, person.id)))
-  if (!owned) return c.json({ error: 'Category not found' }, 404)
-  const [last] = await db.select({ order: bookmarks.displayOrder }).from(bookmarks)
-    .where(eq(bookmarks.categoryId, owned.id)).orderBy(sql`${bookmarks.displayOrder} DESC`).limit(1)
-  const [created] = await db.insert(bookmarks).values({ categoryId: owned.id, title,
-    url: body!.url as string, icon, displayOrder: (last?.order ?? -1) + 1 }).returning()
-  return c.json(created, 201)
-})
+app.post("/api/links", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const body = (await c.req.json().catch(() => null)) as {
+    categoryId?: unknown;
+    title?: unknown;
+    url?: unknown;
+    icon?: unknown;
+  } | null;
+  const categoryId = body?.categoryId;
+  const title = typeof body?.title === "string" ? body.title.trim() : "";
+  if (
+    !Number.isSafeInteger(categoryId) ||
+    (categoryId as number) <= 0 ||
+    !title ||
+    title.length > 120 ||
+    !validUrl(body?.url)
+  )
+    return c.json({ error: "Invalid bookmark" }, 400);
+  const icon =
+    typeof body?.icon === "string" && body.icon.length <= 40
+      ? body.icon
+      : "link";
+  const db = drizzle(c.env.DB);
+  const [owned] = await db
+    .select({ id: categories.id })
+    .from(categories)
+    .where(
+      and(
+        eq(categories.id, categoryId as number),
+        eq(categories.userId, person.id),
+      ),
+    );
+  if (!owned) return c.json({ error: "Category not found" }, 404);
+  const [last] = await db
+    .select({ order: bookmarks.displayOrder })
+    .from(bookmarks)
+    .where(eq(bookmarks.categoryId, owned.id))
+    .orderBy(sql`${bookmarks.displayOrder} DESC`)
+    .limit(1);
+  const [created] = await db
+    .insert(bookmarks)
+    .values({
+      categoryId: owned.id,
+      title,
+      url: body!.url as string,
+      icon,
+      displayOrder: (last?.order ?? -1) + 1,
+    })
+    .returning();
+  return c.json(created, 201);
+});
 
-app.patch('/api/links/:id', async (c) => {
-  const person = await identity(c)
-  if (!person) return c.json({ error: 'Unauthorized' }, 401)
-  const id = Number(c.req.param('id'))
-  const body = await c.req.json().catch(() => null) as { title?: unknown; url?: unknown; icon?: unknown; displayOrder?: unknown; categoryId?: unknown } | null
-  if (!Number.isSafeInteger(id) || id <= 0 || !body) return c.json({ error: 'Invalid request' }, 400)
-  const db = drizzle(c.env.DB)
-  const [owned] = await db.select({ id: bookmarks.id }).from(bookmarks)
+app.patch("/api/links/:id", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const id = Number(c.req.param("id"));
+  const body = (await c.req.json().catch(() => null)) as {
+    title?: unknown;
+    url?: unknown;
+    icon?: unknown;
+    displayOrder?: unknown;
+    categoryId?: unknown;
+  } | null;
+  if (!Number.isSafeInteger(id) || id <= 0 || !body)
+    return c.json({ error: "Invalid request" }, 400);
+  const db = drizzle(c.env.DB);
+  const [owned] = await db
+    .select({ id: bookmarks.id })
+    .from(bookmarks)
     .innerJoin(categories, eq(bookmarks.categoryId, categories.id))
-    .where(and(eq(bookmarks.id, id), eq(categories.userId, person.id)))
-  if (!owned) return c.json({ error: 'Not found' }, 404)
-  const changes: { title?: string; url?: string; icon?: string; displayOrder?: number; categoryId?: number } = {}
+    .where(and(eq(bookmarks.id, id), eq(categories.userId, person.id)));
+  if (!owned) return c.json({ error: "Not found" }, 404);
+  const changes: {
+    title?: string;
+    url?: string;
+    icon?: string;
+    displayOrder?: number;
+    categoryId?: number;
+  } = {};
   if (body.title !== undefined) {
-    if (typeof body.title !== 'string' || !body.title.trim() || body.title.trim().length > 120) return c.json({ error: 'Invalid title' }, 400)
-    changes.title = body.title.trim()
+    if (
+      typeof body.title !== "string" ||
+      !body.title.trim() ||
+      body.title.trim().length > 120
+    )
+      return c.json({ error: "Invalid title" }, 400);
+    changes.title = body.title.trim();
   }
   if (body.url !== undefined) {
-    if (!validUrl(body.url)) return c.json({ error: 'Invalid URL' }, 400)
-    changes.url = body.url
+    if (!validUrl(body.url)) return c.json({ error: "Invalid URL" }, 400);
+    changes.url = body.url;
   }
   if (body.icon !== undefined) {
-    if (typeof body.icon !== 'string' || body.icon.length > 40) return c.json({ error: 'Invalid icon' }, 400)
-    changes.icon = body.icon
+    if (typeof body.icon !== "string" || body.icon.length > 40)
+      return c.json({ error: "Invalid icon" }, 400);
+    changes.icon = body.icon;
   }
   if (body.displayOrder !== undefined) {
-    if (!Number.isSafeInteger(body.displayOrder) || (body.displayOrder as number) < 0) return c.json({ error: 'Invalid order' }, 400)
-    changes.displayOrder = body.displayOrder as number
+    if (
+      !Number.isSafeInteger(body.displayOrder) ||
+      (body.displayOrder as number) < 0
+    )
+      return c.json({ error: "Invalid order" }, 400);
+    changes.displayOrder = body.displayOrder as number;
   }
   if (body.categoryId !== undefined) {
-    if (!Number.isSafeInteger(body.categoryId) || (body.categoryId as number) <= 0) return c.json({ error: 'Invalid category' }, 400)
-    const [target] = await db.select({ id: categories.id }).from(categories)
-      .where(and(eq(categories.id, body.categoryId as number), eq(categories.userId, person.id)))
-    if (!target) return c.json({ error: 'Category not found' }, 404)
-    changes.categoryId = target.id
+    if (
+      !Number.isSafeInteger(body.categoryId) ||
+      (body.categoryId as number) <= 0
+    )
+      return c.json({ error: "Invalid category" }, 400);
+    const [target] = await db
+      .select({ id: categories.id })
+      .from(categories)
+      .where(
+        and(
+          eq(categories.id, body.categoryId as number),
+          eq(categories.userId, person.id),
+        ),
+      );
+    if (!target) return c.json({ error: "Category not found" }, 404);
+    changes.categoryId = target.id;
   }
-  if (!Object.keys(changes).length) return c.json({ error: 'No changes' }, 400)
-  const [updated] = await db.update(bookmarks).set(changes).where(eq(bookmarks.id, id)).returning()
-  return c.json(updated)
-})
+  if (!Object.keys(changes).length) return c.json({ error: "No changes" }, 400);
+  const [updated] = await db
+    .update(bookmarks)
+    .set(changes)
+    .where(eq(bookmarks.id, id))
+    .returning();
+  return c.json(updated);
+});
 
-app.delete('/api/links/:id', async (c) => {
-  const person = await identity(c)
-  if (!person) return c.json({ error: 'Unauthorized' }, 401)
-  const id = Number(c.req.param('id'))
-  if (!Number.isSafeInteger(id) || id <= 0) return c.json({ error: 'Invalid ID' }, 400)
-  const db = drizzle(c.env.DB)
-  const [owned] = await db.select({ id: bookmarks.id }).from(bookmarks)
+app.delete("/api/links/:id", async (c) => {
+  const person = await identity(c);
+  if (!person) return c.json({ error: "Unauthorized" }, 401);
+  const id = Number(c.req.param("id"));
+  if (!Number.isSafeInteger(id) || id <= 0)
+    return c.json({ error: "Invalid ID" }, 400);
+  const db = drizzle(c.env.DB);
+  const [owned] = await db
+    .select({ id: bookmarks.id })
+    .from(bookmarks)
     .innerJoin(categories, eq(bookmarks.categoryId, categories.id))
-    .where(and(eq(bookmarks.id, id), eq(categories.userId, person.id)))
-  if (!owned) return c.json({ error: 'Not found' }, 404)
-  await db.delete(bookmarks).where(eq(bookmarks.id, id))
-  return c.body(null, 204)
-})
+    .where(and(eq(bookmarks.id, id), eq(categories.userId, person.id)));
+  if (!owned) return c.json({ error: "Not found" }, 404);
+  await db.delete(bookmarks).where(eq(bookmarks.id, id));
+  return c.body(null, 204);
+});
 
-export default app
+export default app;
