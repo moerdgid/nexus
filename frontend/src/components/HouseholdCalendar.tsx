@@ -1,6 +1,8 @@
+import HouseholdCountdowns, { type CountdownEventRequest } from './HouseholdCountdowns'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ChevronLeft, ChevronRight, Settings2, RefreshCw, Maximize2, Minimize2, Plus, Trash2, X } from 'lucide-react'
 import './HouseholdCalendar.css'
+import { announceCalendarPreferencesChanged } from './calendarDisplay'
 
 type Person = { id:string; name:string; color:string; email:string }
 type Cal = {id:string;name:string;personId:string}
@@ -18,15 +20,32 @@ const request=async (path:string,method='GET',body?:unknown)=>{
  return data
 }
 const colors=['#91A78D','#C47E68','#B9A06D','#839CB2','#A48EAD','#76A99B']
-function overlappingLanes(entries:Entry[]){
- const sorted=[...entries].sort((a,b)=>+new Date(a.start)-+new Date(b.start)||a.id.localeCompare(b.id))
- const laneEnds:number[]=[];const lanes=new Map<string,{index:number;total:number}>();let group:Entry[]=[];let groupEnd=-Infinity
- const finish=()=>{if(!group.length)return;const positions=new Map<string,number>();laneEnds.length=0
-  for(const e of group){const start=+new Date(e.start),end=Math.max(start+15*60000,+new Date(e.end));let lane=laneEnds.findIndex(t=>t<=start);if(lane<0){lane=laneEnds.length;laneEnds.push(end)}else laneEnds[lane]=end;positions.set(e.id,lane)}
-  const total=laneEnds.length;for(const e of group)lanes.set(e.id,{index:positions.get(e.id)!,total});group=[]}
- for(const e of sorted){const start=+new Date(e.start),end=Math.max(start+15*60000,+new Date(e.end));if(start>=groupEnd)finish();group.push(e);groupEnd=Math.max(groupEnd,end)}finish();return lanes
+// Assign stable horizontal lanes within each connected overlap group. Prioritize
+// the signed-in member, then other household members in settings order. Events
+// duplicated across owners use chronological order as a neutral tie breaker.
+function overlappingLanes(entries:Entry[],ownerOrder:Map<string,number>){
+ const chronological=[...entries].sort((a,b)=>Date.parse(a.start)-Date.parse(b.start)||a.id.localeCompare(b.id))
+ const result=new Map<string,{index:number;total:number}>()
+ let group:Entry[]=[],groupEnd=-Infinity
+ const flush=()=>{
+  if(!group.length)return
+  const counts=new Map<string,number>()
+  for(const e of group){const key=[e.title.trim().toLowerCase(),e.start,e.end].join('|');counts.set(key,(counts.get(key)||0)+1)}
+  const priority=(e:Entry)=>{
+   const key=[e.title.trim().toLowerCase(),e.start,e.end].join('|')
+   return (counts.get(key)||0)>1?Number.MAX_SAFE_INTEGER:(ownerOrder.get(e.personId)??999)
+  }
+  // Keep the same owner's lane on the same side even when starts alternate.
+  const ordered=[...group].sort((a,b)=>priority(a)-priority(b)||Date.parse(a.start)-Date.parse(b.start)||a.id.localeCompare(b.id))
+  const ends:number[]=[]
+  for(const e of ordered){const start=Date.parse(e.start),end=Math.max(start+900000,Date.parse(e.end));let lane=ends.findIndex(t=>t<=start);if(lane<0){lane=ends.length;ends.push(end)}else ends[lane]=end;result.set(e.id,{index:lane,total:0})}
+  for(const e of group)result.set(e.id,{index:result.get(e.id)!.index,total:ends.length})
+  group=[];groupEnd=-Infinity
+ }
+ for(const e of chronological){const start=Date.parse(e.start),end=Math.max(start+900000,Date.parse(e.end));if(start>=groupEnd)flush();group.push(e);groupEnd=Math.max(groupEnd,end)}
+ flush();return result
 }
-export default function HouseholdCalendar({theme,householdId,userName}:{theme:'light'|'dark';householdId:string;userName:string}){
+export default function HouseholdCalendar({theme,householdId,userName,householdName}:{theme:'light'|'dark';householdId:string;userName:string;householdName?:string}){
  const [people,setPeople]=useState<Person[]>([]),[calendars,setCalendars]=useState<Cal[]>([]),[events,setEvents]=useState<Entry[]>([])
  const [cursor,setCursor]=useState(new Date()),[selected,setSelected]=useState(dateKey(new Date()))
  const [view,setView]=useState<View>(()=>localStorage.getItem('nexus-hub-view')==='month'?'month':'week')
@@ -34,8 +53,13 @@ export default function HouseholdCalendar({theme,householdId,userName}:{theme:'l
  const [name,setName]=useState(''),[color,setColor]=useState(colors[0]),[email,setEmail]=useState(''),[password,setPassword]=useState('')
  const [hiddenPeople,setHiddenPeople]=useState<string[]>(()=>JSON.parse(localStorage.getItem(`nexus-hub-hidden-people:${userName}`)||'[]'))
  const [hiddenCalendars,setHiddenCalendars]=useState<string[]>(()=>JSON.parse(localStorage.getItem(`nexus-hub-hidden-calendars:${userName}`)||'[]'))
+ const [calendarOwners,setCalendarOwners]=useState<Record<string,string>>(()=>JSON.parse(localStorage.getItem(`nexus-calendar-owners:${userName}:${householdId}`)||'{}'))
+ const [countdownRequest,setCountdownRequest]=useState<CountdownEventRequest|null>(null)
  const [detail,setDetail]=useState<Entry|null>(null),[clock,setClock]=useState(new Date()),[full,setFull]=useState(false)
+ useEffect(()=>{if(sessionStorage.getItem('nexus-open-calendar-settings')==='1'){sessionStorage.removeItem('nexus-open-calendar-settings');setSettings(true)}},[])
  useEffect(()=>{setHiddenPeople(JSON.parse(localStorage.getItem(`nexus-hub-hidden-people:${userName}`)||'[]'));setHiddenCalendars(JSON.parse(localStorage.getItem(`nexus-hub-hidden-calendars:${userName}`)||'[]'))},[userName])
+ useEffect(()=>{setCalendarOwners(JSON.parse(localStorage.getItem(`nexus-calendar-owners:${userName}:${householdId}`)||'{}'))},[userName,householdId])
+ useEffect(()=>{localStorage.setItem(`nexus-calendar-owners:${userName}:${householdId}`,JSON.stringify(calendarOwners));announceCalendarPreferencesChanged()},[calendarOwners,userName,householdId])
  const [revision,setRevision]=useState(0)
  const [sharedPeople,setSharedPeople]=useState<Person[]>([])
  const [personalCount,setPersonalCount]=useState<number|null>(null)
@@ -71,17 +95,35 @@ export default function HouseholdCalendar({theme,householdId,userName}:{theme:'l
   const onVisible=()=>{if(!document.hidden)void refresh()};document.addEventListener('visibilitychange',onVisible)
   return()=>{window.clearInterval(timer);document.removeEventListener('visibilitychange',onVisible)}},[refresh])
  useEffect(()=>{const t=window.setInterval(()=>setClock(new Date()),60_000);const onFull=()=>setFull(!!document.fullscreenElement);document.addEventListener('fullscreenchange',onFull);return()=>{clearInterval(t);document.removeEventListener('fullscreenchange',onFull)}},[])
- useEffect(()=>localStorage.setItem('nexus-hub-view',view),[view]);useEffect(()=>localStorage.setItem(`nexus-hub-hidden-people:${userName}`,JSON.stringify(hiddenPeople)),[hiddenPeople]);useEffect(()=>localStorage.setItem(`nexus-hub-hidden-calendars:${userName}`,JSON.stringify(hiddenCalendars)),[hiddenCalendars])
+ useEffect(()=>localStorage.setItem('nexus-hub-view',view),[view]);useEffect(()=>{localStorage.setItem(`nexus-hub-hidden-people:${userName}`,JSON.stringify(hiddenPeople));announceCalendarPreferencesChanged()},[hiddenPeople,userName]);useEffect(()=>{localStorage.setItem(`nexus-hub-hidden-calendars:${userName}`,JSON.stringify(hiddenCalendars));announceCalendarPreferencesChanged()},[hiddenCalendars,userName])
+ // Only visible calendars participate in matching and split coloring. A subscribed
+ // calendar can be attributed to another household member without moving credentials.
+ const enabledEvents=useMemo(()=>events.filter(e=>!hiddenPeople.includes(e.personId)&&!hiddenCalendars.includes(e.calendarId)),[events,hiddenPeople,hiddenCalendars])
+ const eventOwner=(e:Entry)=>calendarOwners[e.calendarId]||e.personId
+ const ownerColor=(id:string)=>people.find(p=>p.id===id)?.color||colors[0]
+ const eventColor=(e:Entry)=>ownerColor(eventOwner(e))
+ const eventKey=(e:Entry)=>[e.title.trim().toLowerCase(),e.start,e.end,e.allDay].join('|')
+ const sharedColors=useMemo(()=>{
+  const groups=new Map<string,Set<string>>()
+  for(const e of enabledEvents){const key=eventKey(e);const owners=groups.get(key)||new Set<string>();owners.add(eventOwner(e));groups.set(key,owners)}
+  const result=new Map<string,string[]>()
+  for(const [key,owners] of groups)if(owners.size>1)result.set(key,[...owners].sort((a,b)=>people.findIndex(p=>p.id===a)-people.findIndex(p=>p.id===b)).map(ownerColor))
+  return result
+ },[enabledEvents,calendarOwners,people])
+ const eventBackground=(e:Entry,opacity=25)=>{const split=sharedColors.get(eventKey(e));return split&&split.length>1?`linear-gradient(90deg, ${split.map((c,i)=>`color-mix(in srgb, ${c} ${opacity}%, var(--hub-surface)) ${i/split.length*100}% ${(i+1)/split.length*100}%`).join(', ')})`:`color-mix(in srgb, ${eventColor(e)} ${opacity}%, var(--hub-surface))`}
  const visible=useMemo(()=>{
-  const filtered=events.filter(e=>!hiddenPeople.includes(e.personId)&&!hiddenCalendars.includes(e.calendarId))
-  // Identical iCloud entries can arrive from more than one subscribed account.
-  // Keep one visible copy; do not duplicate appointments or agenda entries.
+  // Prefer the calendar attributed to the other household member when the
+  // same event is subscribed to twice, so its owner label and border agree.
   const seen=new Set<string>()
-  return filtered.filter(e=>{const key=[e.title.trim().toLocaleLowerCase(),e.start,e.end,e.allDay].join('|');if(seen.has(key))return false;seen.add(key);return true})
- },[events,hiddenPeople,hiddenCalendars])
+  const ranked=[...enabledEvents].sort((a,b)=>{
+   const aExplicit=calendarOwners[a.calendarId]&&calendarOwners[a.calendarId]!==a.personId?0:1
+   const bExplicit=calendarOwners[b.calendarId]&&calendarOwners[b.calendarId]!==b.personId?0:1
+   return aExplicit-bExplicit
+  })
+  return ranked.filter(e=>{const key=eventKey(e);if(seen.has(key))return false;seen.add(key);return true})
+ },[enabledEvents,calendarOwners])
  const byDay=useMemo(()=>{const map=new Map<string,Entry[]>();for(const e of visible){const k=dateOf(e);map.set(k,[...(map.get(k)||[]),e])}for(const items of map.values())items.sort((a,b)=>a.start.localeCompare(b.start));return map},[visible])
  const person=(id:string)=>people.find(p=>p.id===id)
- const eventColor=(e:Entry)=>person(e.personId)?.color||colors[0]
  const chooseDay=(d:Date)=>setSelected(dateKey(d))
  const agenda=(byDay.get(selected)||[]).filter(e=>selected!==dateKey(new Date())||e.allDay||+new Date(e.end)>+clock)
  const changeMonth=(delta:number)=>setCursor(d=>view==='week'?plusDays(d,delta*7):new Date(d.getFullYear(),d.getMonth()+delta,1))
@@ -90,26 +132,27 @@ export default function HouseholdCalendar({theme,householdId,userName}:{theme:'l
  const renamePerson=async(p:Person)=>{const next=window.prompt('Display name',p.name);if(!next?.trim())return;try{await request(`/api/hub/people/${encodeURIComponent(p.id)}`,'PATCH',{name:next,color:p.color});setRevision(r=>r+1)}catch(err){setError(String(err))}}
  const selectedDate=new Date(`${selected}T12:00:00`)
  return <div className="hub-calendar" data-theme={theme}>
-  <header className="hub-header"><div><div className="hub-kicker">NEXUS / HOUSEHOLD</div><h1>Calendar<span>.</span></h1><p>{clock.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'})}</p></div>
+  <header className="hub-header"><div><div className="hub-kicker">NEXUS / HOUSEHOLD</div><h1>{householdName?`${householdName} Calendar`:"Calendar"}<span>.</span></h1><p>{clock.toLocaleDateString('en-US',{weekday:'long',month:'long',day:'numeric',year:'numeric'})}</p></div>
    <div className="hub-actions"><div className="hub-clock">{clock.toLocaleTimeString('en-US',{hour:'numeric',minute:'2-digit'})}</div><button onClick={()=>void refresh()} aria-label="Refresh" title="Refresh"><RefreshCw size={17}/></button><button onClick={()=>setSettings(v=>!v)} aria-label="Calendar settings" title="Settings"><Settings2 size={17}/></button><button onClick={()=>full?document.exitFullscreen():document.querySelector('.hub-calendar')?.requestFullscreen()} aria-label="Toggle fullscreen" title="Fullscreen">{full?<Minimize2 size={17}/>:<Maximize2 size={17}/>}</button></div>
   </header>
   {error&&<p className="hub-error" role="alert">{error}</p>}
   {personalCount===0&&<div className="hub-error" role="status">Connect your iCloud calendar to get started. <button onClick={()=>{setSettings(true);setAdding(true);setName(userName)}}>Connect my calendar</button></div>}
-  {personalCount!==null&&householdId&&<p className="hub-household-hint">Your calendars are available. {sharedPeople.length?`${sharedPeople.length} household calendar${sharedPeople.length===1?'':'s'} also available.`:'Household members can share their calendars in Household settings.'}</p>}
+
+  <HouseholdCountdowns householdId={householdId} compact requestedEvent={countdownRequest}/>
   <div className="hub-controls"><div className="hub-nav"><button onClick={()=>changeMonth(-1)} aria-label="Previous"><ChevronLeft size={18}/></button><button onClick={()=>{setCursor(new Date());setSelected(dateKey(new Date()))}}>Today</button><button onClick={()=>changeMonth(1)} aria-label="Next"><ChevronRight size={18}/></button><h2>{view==='week'?`Week of ${from.toLocaleDateString('en-US',{month:'short',day:'numeric'})}`:cursor.toLocaleDateString('en-US',{month:'long',year:'numeric'})}</h2></div>
    <div className="hub-toggle"><button className={view==='week'?'active':''} onClick={()=>setView('week')}>Week</button><button className={view==='month'?'active':''} onClick={()=>setView('month')}>Month</button></div>
   </div>
   <div className="hub-layout"><section className="hub-grid" aria-label="Calendar">
-   {view==='week'?<div className="hub-week-scroll"><div className="hub-week"><div className="hub-week-head"><div></div>{days.map(d=><button key={dateKey(d)} onClick={()=>chooseDay(d)} className={selected===dateKey(d)?'chosen':''}><small>{d.toLocaleDateString('en-US',{weekday:'short'})}</small><strong>{d.getDate()}</strong></button>)}</div><div className="hub-week-body"><div className="hub-hours">{Array.from({length:17},(_,i)=><div key={i}>{(i+6)%12||12} {i+6<12?'AM':'PM'}</div>)}</div>{days.map(d=>{const items=(byDay.get(dateKey(d))||[]).filter(e=>!e.allDay);const lanes=overlappingLanes(items);return <div className={`hub-day-track ${dateKey(d)===dateKey(new Date())?'today':''}`} key={dateKey(d)} onClick={()=>chooseDay(d)}>{items.map(e=>{const start=new Date(e.start),end=new Date(e.end);const begin=Math.max(0,start.getHours()*60+start.getMinutes()-360),finish=Math.min(1020,end.getHours()*60+end.getMinutes()-360);if(finish<=begin)return null;const lane=lanes.get(e.id)||{index:0,total:1};return <button key={e.id} className="hub-event" style={{top:`${begin/1020*100}%`,height:`${Math.max(12,(finish-begin)/1020*100)}%`,left:`${lane.index/lane.total*100}%`,width:`${100/lane.total}%`,borderLeftColor:eventColor(e),background:`color-mix(in srgb, ${eventColor(e)} 25%, var(--hub-surface))`}} onClick={x=>{x.stopPropagation();setDetail(e);chooseDay(d)}} title={e.title}><strong>{e.title}</strong><small>{timeOf(e)}</small></button>})}</div>})}</div></div></div>:<><div className="hub-month-head">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=><span key={d}>{d}</span>)}</div><div className="hub-month">{days.map(d=>{const entries=byDay.get(dateKey(d))||[];return <button className={`hub-month-cell ${selected===dateKey(d)?'chosen':''} ${d.getMonth()!==cursor.getMonth()?'outside':''}`} key={dateKey(d)} onClick={()=>chooseDay(d)}><strong>{d.getDate()}</strong>{entries.slice(0,2).map(e=><span key={e.id} style={{borderLeftColor:eventColor(e),background:`color-mix(in srgb, ${eventColor(e)} 22%, var(--hub-surface))`}}>{e.title}</span>)}{entries.length>2&&<em>+{entries.length-2} more</em>}</button>})}</div></>}
-  </section><aside className="hub-agenda"><div className="hub-agenda-head"><small>{selected===dateKey(new Date())?'REST OF TODAY':'DAY AT A GLANCE'}</small><h2>{selectedDate.toLocaleDateString('en-US',{weekday:'long'})}</h2><p>{selectedDate.toLocaleDateString('en-US',{month:'long',day:'numeric'})}</p></div><div className={`hub-agenda-list ${agenda.length>7?'dense':''} ${agenda.length>13?'very-dense':''}`} style={{'--agenda-count':Math.max(1,agenda.length)} as React.CSSProperties}>{agenda.length?agenda.map(e=><button key={e.id} onClick={()=>setDetail(e)} style={{borderLeftColor:eventColor(e),background:`color-mix(in srgb, ${eventColor(e)} 18%, var(--hub-surface))`}}><small>{timeOf(e)}</small><strong>{e.title}</strong><span>{person(e.personId)?.name}</span></button>):<p className="hub-empty">No upcoming events.</p>}</div></aside></div>
-  {detail&&<div className="hub-overlay" onClick={()=>setDetail(null)}><div className="hub-dialog" onClick={e=>e.stopPropagation()}><button className="hub-close" onClick={()=>setDetail(null)} aria-label="Close"><X/></button><small>{person(detail.personId)?.name}</small><h2>{detail.title}</h2><p>{new Date(detail.start).toLocaleString('en-US',{dateStyle:'full',timeStyle:detail.allDay?undefined:'short'})}</p><p>{detail.allDay?'All day':`Until ${new Date(detail.end).toLocaleTimeString('en-US',{timeStyle:'short'})}`}</p></div></div>}
+   {view==='week'?<div className="hub-week-scroll"><div className="hub-week"><div className="hub-week-head"><div></div>{days.map(d=><button key={dateKey(d)} onClick={()=>chooseDay(d)} className={selected===dateKey(d)?'chosen':''}><small>{d.toLocaleDateString('en-US',{weekday:'short'})}</small><strong>{d.getDate()}</strong></button>)}</div><div className="hub-week-body"><div className="hub-hours">{Array.from({length:17},(_,i)=><div key={i}>{(i+6)%12||12} {i+6<12?'AM':'PM'}</div>)}</div>{days.map(d=>{const items=(byDay.get(dateKey(d))||[]).filter(e=>!e.allDay);const lanes=overlappingLanes(items,new Map(people.map((p,i)=>[p.id,i])));return <div className={`hub-day-track ${dateKey(d)===dateKey(new Date())?'today':''}`} key={dateKey(d)} onClick={()=>chooseDay(d)}>{dateKey(d)===dateKey(clock)&&clock.getHours()>=6&&clock.getHours()<23&&<div className="hub-now-line" style={{top:`${(clock.getHours()*60+clock.getMinutes()-360)/1020*100}%`}} aria-label="Current time"/>}{items.map(e=>{const start=new Date(e.start),end=new Date(e.end);const begin=Math.max(0,start.getHours()*60+start.getMinutes()-360),finish=Math.min(1020,end.getHours()*60+end.getMinutes()-360);if(finish<=begin)return null;const lane=lanes.get(e.id)||{index:0,total:1};return <button key={e.id} className={`hub-event ${Date.parse(e.start)<clock.getTime()?'hub-event-started':''}`} style={{top:`${begin/1020*100}%`,height:`${Math.max(12,(finish-begin)/1020*100)}%`,left:`${lane.index/lane.total*100}%`,width:`${100/lane.total}%`,borderLeftColor:eventColor(e),background:eventBackground(e)}} onClick={x=>{x.stopPropagation();setDetail(e);chooseDay(d)}} title={e.title}><strong>{Date.parse(e.start)<clock.getTime()?"✓ ":""}{e.title}</strong><small>{timeOf(e)}</small></button>})}</div>})}</div></div></div>:<><div className="hub-month-head">{['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(d=><span key={d}>{d}</span>)}</div><div className="hub-month">{days.map(d=>{const entries=byDay.get(dateKey(d))||[];return <button className={`hub-month-cell ${selected===dateKey(d)?'chosen':''} ${d.getMonth()!==cursor.getMonth()?'outside':''}`} key={dateKey(d)} onClick={()=>chooseDay(d)}><strong>{d.getDate()}</strong>{entries.slice(0,2).map(e=><span key={e.id} style={{borderLeftColor:eventColor(e),background:eventBackground(e,22)}}>{e.title}</span>)}{entries.length>2&&<em>+{entries.length-2} more</em>}</button>})}</div></>}
+  </section><aside className="hub-agenda"><div className="hub-agenda-head"><small>{selected===dateKey(new Date())?'REST OF TODAY':'DAY AT A GLANCE'}</small><h2>{selectedDate.toLocaleDateString('en-US',{weekday:'long'})}</h2><p>{selectedDate.toLocaleDateString('en-US',{month:'long',day:'numeric'})}</p></div><div className={`hub-agenda-list ${agenda.length>7?'dense':''} ${agenda.length>13?'very-dense':''}`} style={{'--agenda-count':Math.max(1,agenda.length)} as React.CSSProperties}>{agenda.length?agenda.map(e=><button key={e.id} onClick={()=>setDetail(e)} style={{borderLeftColor:eventColor(e),background:eventBackground(e,18)}}><small>{timeOf(e)}</small><strong>{Date.parse(e.start)<clock.getTime()?"✓ ":""}{e.title}</strong><span>{person(eventOwner(e))?.name}</span></button>):<p className="hub-empty">No upcoming events.</p>}</div></aside></div>
+  {detail&&<div className="hub-overlay" onClick={()=>setDetail(null)}><div className="hub-dialog" onClick={e=>e.stopPropagation()}><button type="button" className="hub-close" onClick={()=>setDetail(null)} aria-label="Close event details"><X size={18}/></button><small>{person(eventOwner(detail))?.name}</small><h2>{detail.title}</h2><p>{detail.allDay?new Date(`${dateOf(detail)}T12:00:00`).toLocaleDateString('en-US',{dateStyle:'full'}):new Date(detail.start).toLocaleString('en-US',{dateStyle:'full',timeStyle:'short'})}</p><p>{detail.allDay?'All day':`Until ${new Date(detail.end).toLocaleTimeString('en-US',{timeStyle:'short'})}`}</p><button type="button" className="hub-countdown-action" onClick={()=>{const start=new Date(detail.start);const localDateTime=detail.allDay?`${dateOf(detail)}T12:00`:`${dateKey(start)}T${String(start.getHours()).padStart(2,'0')}:${String(start.getMinutes()).padStart(2,'0')}`;setCountdownRequest({title:detail.title,localDateTime,allDay:detail.allDay,nonce:Date.now()});setDetail(null)}}><Plus size={16}/> Add to Countdowns</button></div></div>}
   {settings&&<div className="hub-overlay" onClick={()=>setSettings(false)}><div className="hub-settings" onClick={e=>e.stopPropagation()}>
    <div className="hub-settings-heading"><div><small>HOUSEHOLD / SETTINGS</small><h2>Calendar visibility</h2></div><button onClick={()=>setSettings(false)} aria-label="Close"><X/></button></div>
-   <p>Choose which calendars appear in your view. Your choices do not change what other household members see.</p>
+   <p>Choose which calendars appear and who they belong to. Attribution and visibility affect only your view.</p>
    {people.map(p=>{const personCalendars=calendars.filter(c=>c.personId===p.id);const shared=sharedPeople.some(sp=>sp.id===p.id);const allVisible=!hiddenPeople.includes(p.id)&&personCalendars.every(c=>!hiddenCalendars.includes(c.id));return <section key={p.id} className="hub-person-card">
     <div className="hub-person-title"><i style={{background:p.color}}/><div><strong>{p.name}</strong><small>{shared?'Shared household calendars':'Your calendar connection'} · {p.email}</small></div>{!shared&&<><button onClick={()=>renamePerson(p)}>Edit</button><button onClick={()=>removePerson(p)} title="Remove connection" aria-label={`Remove ${p.name}`}><Trash2 size={15}/></button></>}</div>
     <div className="hub-person-actions"><button type="button" onClick={()=>{setHiddenPeople(old=>old.filter(id=>id!==p.id));setHiddenCalendars(old=>old.filter(id=>!personCalendars.some(c=>c.id===id)))}} disabled={allVisible}>Show all</button><button type="button" onClick={()=>{setHiddenPeople(old=>old.filter(id=>id!==p.id));setHiddenCalendars(old=>[...new Set([...old,...personCalendars.map(c=>c.id)])])}} disabled={personCalendars.length===0||personCalendars.every(c=>hiddenCalendars.includes(c.id))}>Hide all</button></div>
-    <div className="hub-cal-list">{personCalendars.length?personCalendars.map(c=><label key={c.id}><input type="checkbox" checked={!hiddenPeople.includes(p.id)&&!hiddenCalendars.includes(c.id)} onChange={()=>{setHiddenPeople(old=>old.filter(id=>id!==p.id));setHiddenCalendars(old=>old.includes(c.id)?old.filter(id=>id!==c.id):[...old,c.id])}}/><span>{c.name}</span></label>):<p className="hub-cal-empty">No calendars available from this connection.</p>}</div>
+    <div className="hub-cal-list">{personCalendars.length?personCalendars.map(c=><label key={c.id}><input type="checkbox" checked={!hiddenPeople.includes(p.id)&&!hiddenCalendars.includes(c.id)} onChange={()=>{setHiddenPeople(old=>old.filter(id=>id!==p.id));setHiddenCalendars(old=>old.includes(c.id)?old.filter(id=>id!==c.id):[...old,c.id])}}/><span>{c.name}</span><select aria-label={`Display ${c.name} as`} value={calendarOwners[c.id]||c.personId} onChange={e=>setCalendarOwners(old=>({...old,[c.id]:e.target.value}))} onClick={e=>e.stopPropagation()}>{people.map(owner=><option key={owner.id} value={owner.id}>{owner.name}</option>)}</select></label>):<p className="hub-cal-empty">No calendars available from this connection.</p>}</div>
    </section>})}
    {people.length===0&&personalCount!==null&&<p>No calendars connected yet.</p>}
    <div className="hub-connection-heading">Your iCloud connections</div>

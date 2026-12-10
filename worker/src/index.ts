@@ -82,6 +82,37 @@ app.post("/api/households",async c=>{
   ]);
   return c.json({id,name,role:"owner"},201);
 });
+// Household countdowns are shared records, not browser-specific preferences.
+app.get("/api/households/:id/countdowns",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);
+ const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const rows=await c.env.DB.prepare("SELECT id,title,target_at AS targetAt,color,pinned FROM nexus_household_countdowns WHERE household_id=? ORDER BY pinned DESC,target_at ASC").bind(h).all();return c.json(rows.results);
+});
+app.post("/api/households/:id/countdowns",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);
+ const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const b=await c.req.json().catch(()=>null) as {title?:unknown;targetAt?:unknown;color?:unknown}|null;
+ const title=typeof b?.title==='string'?b.title.trim():'';
+ const targetAt=typeof b?.targetAt==='string'?b.targetAt:'';
+ const color=typeof b?.color==='string'&&/^#[0-9a-fA-F]{6}$/.test(b.color)?b.color:'#C47E68';
+ if(!title||title.length>100||!targetAt||!Number.isFinite(Date.parse(targetAt)))return c.json({error:"Invalid countdown"},400);
+ const normalizedTarget=new Date(targetAt).toISOString();
+ const duplicate=await c.env.DB.prepare("SELECT id FROM nexus_household_countdowns WHERE household_id=? AND lower(title)=lower(?) AND target_at=? LIMIT 1").bind(h,title,normalizedTarget).first();
+ if(duplicate)return c.json({error:"A countdown for this event already exists"},409);
+ const id=crypto.randomUUID();await c.env.DB.prepare("INSERT INTO nexus_household_countdowns(id,household_id,title,target_at,color,created_by) VALUES(?,?,?,?,?,?)").bind(id,h,title,new Date(targetAt).toISOString(),color,u.id).run();return c.json({id,title,targetAt,color},201);
+});
+app.patch("/api/households/:id/countdowns/:countdownId",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);
+ const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const id=c.req.param("countdownId");const existing=await c.env.DB.prepare("SELECT id FROM nexus_household_countdowns WHERE id=? AND household_id=?").bind(id,h).first();if(!existing)return c.json({error:"Not found"},404);
+ const b=await c.req.json().catch(()=>null) as {pinned?:unknown}|null;if(typeof b?.pinned!=='boolean')return c.json({error:"Invalid update"},400);
+ await c.env.DB.batch([c.env.DB.prepare("UPDATE nexus_household_countdowns SET pinned=0 WHERE household_id=?").bind(h),c.env.DB.prepare("UPDATE nexus_household_countdowns SET pinned=? WHERE id=? AND household_id=?").bind(b.pinned?1:0,id,h)]);return c.json({ok:true});
+});
+app.delete("/api/households/:id/countdowns/:countdownId",async c=>{
+ const u=await identity(c);if(!u)return c.json({error:"Unauthorized"},401);
+ const h=c.req.param("id");if(!await householdRole(c,h,u.id))return c.json({error:"Forbidden"},403);
+ const result=await c.env.DB.prepare("DELETE FROM nexus_household_countdowns WHERE id=? AND household_id=?").bind(c.req.param("countdownId"),h).run();return result.meta.changes?c.json({ok:true}):c.json({error:"Not found"},404);
+});
 app.get("/api/households/:id/members",async c=>{
   const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
   const id=c.req.param("id");if(!await householdRole(c,id,user.id))return c.json({error:"Forbidden"},403);

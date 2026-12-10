@@ -10,6 +10,7 @@ import HouseholdBoard from './components/HouseholdBoard.tsx'
 import HouseholdInvitations, {usePendingInvitations} from './components/HouseholdInvitations.tsx'
 import {HouseholdSettings,useHouseholds} from './components/HouseholdWorkspace.tsx'
 import HouseholdCalendar from './components/HouseholdCalendar.tsx'
+import HouseholdDashboard from './components/HouseholdDashboard.tsx'
 import type { BookmarkCategory } from './types/bookmarks.ts'
 
 type UserProfile = { id: string; email: string; displayName: string | null; isAdministrator: boolean; theme: 'light' | 'dark' }
@@ -28,7 +29,7 @@ function scheduledTheme(date: Date): 'light' | 'dark' {
 
 function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
-    const routes: Record<string, string> = { '/': 'Home', '/calendar': 'Calendar', '/home-display': 'Calendar', '/tasks': 'To-do List', '/meals': 'Meals', '/projects': 'Projects', '/services': 'Services', '/fulcrum': 'Fulcrum', '/bookmarks': 'Bookmarks', '/household': 'Household', '/household-invite': 'Household' }
+    const routes: Record<string, string> = { '/': 'Home', '/quicklinks': 'Quicklinks', '/calendar': 'Calendar', '/home-display': 'Calendar', '/tasks': 'To-do List', '/meals': 'Meals', '/projects': 'Projects', '/services': 'Services', '/fulcrum': 'Fulcrum', '/bookmarks': 'Bookmarks', '/household': 'Household', '/household-invite': 'Household' }
   const paths: Record<string, string> = { ...Object.fromEntries(Object.entries(routes).map(([path, name]) => [name, path])), 'Calendar': '/calendar' }
   const [activePage, setActivePage] = useState(() => routes[window.location.pathname.replace(/\/$/, '') || '/'] || 'Home')
   const navigate = (page: string) => {
@@ -117,11 +118,14 @@ function App() {
 
   const linkCount = bookmarkCategories.reduce((total, category) => total + category.links.length, 0)
   const isManaging = activePage === 'Bookmarks'
-  const pageTitle = isManaging ? 'Manage bookmarks' : activePage === 'Home' ? 'Nexus' : activePage
+  const isQuicklinks = activePage === 'Quicklinks'
+  const pageTitle = isManaging ? 'Manage bookmarks' : isQuicklinks ? 'Quicklinks' : activePage === 'Home' ? 'Nexus' : activePage
   const pageDescription = isManaging
     ? 'Add, edit, and organize your links.'
-    : activePage === 'Home'
-      ? 'A simple home for the sites and tools you use every day.'
+    : isQuicklinks
+      ? 'Your saved links, all in one place.'
+      : activePage === 'Home'
+      ? 'Your household at a glance.'
       : 'This section is still in progress.'
 
   return (
@@ -144,14 +148,14 @@ function App() {
           <Sidebar activePage={activePage} onPageChange={navigate} invitationCount={pending.invitations.length} />
           <main className="main-content">
             <HouseholdInvitations invitations={pending.invitations} refresh={pending.refresh} onAccepted={household.refresh} />
-            {!['Calendar', 'To-do List', 'Meals', 'Household'].includes(activePage) && <section className="hero" aria-labelledby="page-title">
+            {!['Calendar', 'To-do List', 'Meals', 'Household', 'Home'].includes(activePage) && <section className="hero" aria-labelledby="page-title">
               <div className="hero-copy">
                 <div className="eyebrow">YOUR WORKSPACE</div>
                 <h1 id="page-title">{pageTitle}</h1>
                 <p>{pageDescription}</p>
                 <div className="hero-actions">
-                  <button className="primary-action" onClick={() => navigate(isManaging ? 'Home' : 'Bookmarks')}>
-                    <SlidersHorizontal size={16} />{isManaging ? 'Return to dashboard' : 'Manage bookmarks'}<ArrowUpRight size={15} />
+                  <button className="primary-action" onClick={() => navigate(isManaging ? 'Quicklinks' : 'Bookmarks')}>
+                    <SlidersHorizontal size={16} />{isManaging ? 'Back to quicklinks' : 'Manage bookmarks'}<ArrowUpRight size={15} />
                   </button>
                 </div>
               </div>
@@ -161,14 +165,14 @@ function App() {
                 <div className="summary-stat"><strong>{linkCount}</strong><span>{linkCount === 1 ? 'Saved link' : 'Saved links'}</span></div>
               </div>
             </section>}
-            {!['Calendar', 'To-do List', 'Meals', 'Household'].includes(activePage) && <div className="section-bar">
-              <div className="section-bar-title"><span>{isManaging ? 'Edit your bookmarks' : activePage === 'Home' ? 'Saved bookmarks' : activePage}</span></div>
+            {!['Calendar', 'To-do List', 'Meals', 'Household', 'Home'].includes(activePage) && <div className="section-bar">
+              <div className="section-bar-title"><span>{isManaging ? 'Edit your bookmarks' : isQuicklinks ? 'Saved bookmarks' : activePage}</span></div>
               <span className="section-meta">{bookmarkCategories.length} categories <span className="meta-separator">·</span> {linkCount} links</span>
             </div>}
-            {activePage === 'Calendar' ? <HouseholdCalendar key={user?.id || "signed-out"} theme={effectiveTheme} householdId={household.selectedId} userName={user?.displayName || user?.email || "My calendar"} /> : activePage === 'To-do List' ? (household.selectedId ? <HouseholdBoard householdId={household.selectedId} /> : <section className="empty-state"><h2>Create a household to use shared tasks</h2><button onClick={()=>navigate('Household')}>Set up household</button></section>) : activePage === 'Meals' ? <HouseholdTools mode="meals" /> : activePage === 'Household' ? <HouseholdSettings households={household.households} selectedId={household.selectedId} select={household.select} refresh={household.refresh}/> : isManaging ? <BookmarkManager categories={bookmarkCategories} onChanged={loadBookmarks} /> : activePage === 'Home' ? <>
+            {activePage === 'Calendar' ? <HouseholdCalendar key={user?.id || "signed-out"} theme={effectiveTheme} householdId={household.selectedId} householdName={household.households.find(h=>h.id===household.selectedId)?.name} userName={user?.displayName || user?.email || "My calendar"} /> : activePage === 'To-do List' ? (household.selectedId ? <HouseholdBoard householdId={household.selectedId} /> : <section className="empty-state"><h2>Create a household to use shared tasks</h2><button onClick={()=>navigate('Household')}>Set up household</button></section>) : activePage === 'Meals' ? <HouseholdTools mode="meals" /> : activePage === 'Household' ? <HouseholdSettings households={household.households} selectedId={household.selectedId} select={household.select} refresh={household.refresh}/> : isManaging ? <BookmarkManager categories={bookmarkCategories} onChanged={loadBookmarks} /> : activePage === 'Home' ? <HouseholdDashboard key={user.id} householdId={household.selectedId} userId={user.id} userName={user.displayName || user.email} onNavigate={navigate} /> : isQuicklinks ? <>
               {bookmarkError && <p className="inline-error" role="alert">{bookmarkError}</p>}
               {bookmarkCategories.length ? <div className="category-grid">{bookmarkCategories.map((category, index) => <LinkCategory key={category.id} title={category.name} links={category.links} index={index + 1} />)}</div> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Start your collection</h2><p>Build your directory by adding a category and a few favorite links.</p><button className="text-action" onClick={() => navigate('Bookmarks')}>Create your first category <ArrowUpRight size={16} /></button></div>}
-            </> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Coming soon</h2><p>This part of Nexus is reserved for a future update. Your bookmarks are waiting on Home.</p><button className="text-action" onClick={() => navigate('Home')}>Back to Home <ArrowUpRight size={16} /></button></div>}
+            </> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Coming soon</h2><p>This part of Nexus is reserved for a future update. Your bookmarks are waiting on Home.</p><button className="text-action" onClick={() => navigate('Quicklinks')}>Back to Quicklinks <ArrowUpRight size={16} /></button></div>}
             <footer className="site-footer"><span></span><span>Nexus</span></footer>
           </main>
         </div>

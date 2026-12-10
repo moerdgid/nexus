@@ -1,14 +1,12 @@
-import { House, CalendarDays, ListTodo, UtensilsCrossed, Plug, Server, Users } from 'lucide-react'
+import { House, Bookmark, CalendarDays, ListTodo, UtensilsCrossed, Users } from 'lucide-react'
 
 const pages = [
   { name: 'Home', icon: House },
+  { name: 'Quicklinks', icon: Bookmark },
   { name: 'Calendar', icon: CalendarDays },
   { name: 'To-do List', icon: ListTodo },
   { name: 'Household', icon: Users },
   { name: 'Meals', icon: UtensilsCrossed },
-  { name: 'Projects', icon: ListTodo },
-  { name: 'Services', icon: Plug },
-  { name: 'Fulcrum', icon: Server },
 ]
 
 export default function Sidebar({ activePage, onPageChange, invitationCount = 0 }: { activePage: string; onPageChange: (page: string) => void; invitationCount?: number }) {

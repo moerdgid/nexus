@@ -1,0 +1,41 @@
+.nexus-countdowns{border:1px solid var(--border,#77827355);border-radius:12px;padding:18px;background:var(--code-bg,#343a33);color:var(--text,#e9e6dc);margin:18px 0}.nexus-countdowns-header{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:14px}.nexus-countdowns-header span{display:flex;align-items:center;gap:8px;font-weight:650}.nexus-countdowns-header button,.nexus-countdown-form button{display:flex;align-items:center;gap:5px;padding:8px 12px;border:1px solid currentColor;border-radius:7px;background:transparent;color:inherit;cursor:pointer}.nexus-countdown-card{border-left:4px solid var(--countdown-accent);padding:12px 15px;margin-top:10px;background:color-mix(in srgb,var(--countdown-accent) 9%,transparent);border-radius:6px}.nexus-countdown-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}.nexus-countdown-eyebrow{font-size:10px;letter-spacing:.13em;opacity:.75}.nexus-countdown-heading h3{font-size:18px;margin:4px 0 12px}.nexus-countdown-controls{display:flex;gap:5px}.nexus-countdown-controls button{border:0;background:transparent;color:inherit;cursor:pointer;padding:5px}.nexus-countdown-digits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.nexus-countdown-digits>div{display:flex;flex-direction:column;align-items:center;padding:12px 4px;border:1px solid color-mix(in srgb,var(--countdown-accent) 35%,transparent);border-radius:7px}.nexus-countdown-digits strong{font-size:clamp(19px,2.5vw,31px);font-variant-numeric:tabular-nums}.nexus-countdown-digits small{font-size:9px;letter-spacing:.1em;margin-top:4px}.nexus-countdown-date{font-size:12px;opacity:.75;margin:12px 0 0}.nexus-countdown-form{display:flex;flex-wrap:wrap;align-items:end;gap:12px;margin-top:15px}.nexus-countdown-form label{display:flex;flex-direction:column;gap:5px;font-size:12px}.nexus-countdown-form input{padding:9px;background:var(--bg,#242722);color:var(--text,#eee);border:1px solid var(--border,#778273);border-radius:6px}.nexus-countdown-error{color:#d98c78}.nexus-countdown-empty{opacity:.7}.nexus-countdowns-compact{margin:10px 0}.nexus-countdowns-compact .nexus-countdown-card{margin-top:0}@media(max-width:500px){.nexus-countdown-digits{gap:4px}.nexus-countdown-digits>div{padding:9px 2px}}
+
+/* Theme-specific surfaces: no dark-on-dark text in light mode. */
+.nexus-countdowns{background:#fbf8ef;color:#2e3931;border-color:#d8d8cc}
+.nexus-countdown-card{background:color-mix(in srgb,var(--countdown-accent) 10%,#fbf8ef);color:#29352d}
+.nexus-countdown-digits>div{background:#fffdf8;border-color:color-mix(in srgb,var(--countdown-accent) 32%,#d8d8cc)}
+.nexus-countdown-eyebrow,.nexus-countdown-date{color:#59695b;opacity:1}
+.nexus-countdowns-header button,.nexus-countdown-form button{border-color:#bbc4b7;color:#304638;background:#f6f5eb}
+.nexus-countdown-form input{background:#fffdf8;color:#29352d;border-color:#bbc4b7}
+.nexus-countdown-empty{color:#626c61;opacity:1}
+.nexus-countdown-error{color:#a33d32}
+[data-theme="dark"] .nexus-countdowns,.dark .nexus-countdowns,.nexus-countdowns:where(.dark *){background:#2c352e;color:#eeeae0;border-color:#4d5a4e}
+[data-theme="dark"] .nexus-countdown-card,.dark .nexus-countdown-card{background:color-mix(in srgb,var(--countdown-accent) 12%,#303a32);color:#f0ede3}
+[data-theme="dark"] .nexus-countdown-digits>div,.dark .nexus-countdown-digits>div{background:#39453c;border-color:#59665a}
+[data-theme="dark"] .nexus-countdown-eyebrow,[data-theme="dark"] .nexus-countdown-date,.dark .nexus-countdown-eyebrow,.dark .nexus-countdown-date{color:#c4d0c1}
+[data-theme="dark"] .nexus-countdowns-header button,[data-theme="dark"] .nexus-countdown-form button,.dark .nexus-countdowns-header button,.dark .nexus-countdown-form button{background:#39453c;color:#f0ede3;border-color:#59665a}
+[data-theme="dark"] .nexus-countdown-form input,.dark .nexus-countdown-form input{background:#242c26;color:#f0ede3;border-color:#59665a}
+[data-theme="dark"] .nexus-countdown-empty,.dark .nexus-countdown-empty{color:#b9c5b7}
+
+/* Event details: use a transparent, theme-aware close control. */
+.hub-calendar .hub-dialog .hub-close{display:grid;place-items:center;width:34px;height:34px;border:1px solid var(--hub-line);border-radius:8px;background:transparent!important;color:var(--hub-ink)!important;padding:0;box-shadow:none;cursor:pointer}
+.hub-calendar .hub-dialog .hub-close:hover{background:var(--hub-highlight)!important}
+.hub-calendar .hub-dialog .hub-countdown-action{display:inline-flex;align-items:center;gap:8px;margin-top:18px;padding:10px 14px;border:1px solid var(--hub-line);border-radius:8px;background:var(--hub-highlight);color:var(--hub-ink);font-weight:600;cursor:pointer}
+.hub-calendar .hub-dialog .hub-countdown-action:hover{filter:brightness(.96)}
+
+
+/* Stage 15: compact, secondary countdown treatment across Calendar and Home. */
+.nexus-countdowns{padding:10px 14px;margin:8px 0 12px;border-radius:10px}
+.nexus-countdowns-header{margin-bottom:6px;font-size:12px}
+.nexus-countdowns-header svg{width:15px;height:15px}
+.nexus-countdown-card{display:grid;grid-template-columns:minmax(140px,1fr) minmax(260px,2.2fr);align-items:center;column-gap:14px;row-gap:4px;padding:9px 12px;margin-top:5px}
+.nexus-countdown-heading{grid-column:1;grid-row:1;align-self:center}
+.nexus-countdown-heading h3{font-size:15px;margin:3px 0 0}
+.nexus-countdown-eyebrow{font-size:9px}
+.nexus-countdown-digits{grid-column:2;grid-row:1;gap:6px}
+.nexus-countdown-digits>div{padding:5px 3px;min-height:43px;justify-content:center}
+.nexus-countdown-digits strong{font-size:clamp(16px,1.55vw,22px);line-height:1.1}
+.nexus-countdown-digits small{font-size:8px;margin-top:2px}
+.nexus-countdown-date{grid-column:1/-1;margin:0;font-size:10px}
+.nexus-countdown-controls button{padding:3px}
+@media(max-width:680px){.nexus-countdown-card{grid-template-columns:1fr}.nexus-countdown-heading,.nexus-countdown-digits{grid-column:1;grid-row:auto}.nexus-countdown-date{grid-column:1}}

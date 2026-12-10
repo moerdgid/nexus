@@ -65,3 +65,28 @@
 .hub-cal-list span{overflow-wrap:anywhere}
 .hub-cal-empty{font-size:12px;color:var(--hub-muted)}
 .hub-connection-heading{font-weight:700;font-size:14px;margin-top:24px}
+
+/* Stage 10: live time, event grid guides and countdown */
+.hub-now-line{position:absolute;left:0;right:0;border-top:2px solid #cf6558;z-index:5;pointer-events:none;box-shadow:0 0 3px #cf655866}
+.hub-now-line:before{content:"";position:absolute;left:-4px;top:-5px;width:9px;height:9px;border-radius:50%;background:#cf6558}
+.hub-event{background-image:repeating-linear-gradient(to bottom,transparent 0,transparent calc(100% - 1px),transparent 100%)}
+.hub-event:after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(to bottom,transparent 0,transparent calc(100% / 17 - 1px),rgba(70,78,69,.13) calc(100% / 17 - 1px),rgba(70,78,69,.13) calc(100% / 17));opacity:.3}
+.hub-event-started strong{opacity:.9}
+.hub-countdown{display:flex;align-items:center;gap:12px;padding:11px 15px;border:1px solid #c47e68;border-radius:9px;background:color-mix(in srgb,#c47e68 12%,var(--hub-surface));flex-wrap:wrap}
+.hub-countdown span{font-size:10px;letter-spacing:.14em}.hub-countdown strong{flex:1}.hub-countdown b{font-variant-numeric:tabular-nums}.hub-countdown button,.hub-countdown-action{border:1px solid var(--hub-line);background:var(--hub-highlight);border-radius:6px;padding:8px 12px}
+
+
+/* Stage 15: never crop the month grid to fit the countdown. */
+@media(min-width:951px){
+ .hub-calendar,.hub-calendar:fullscreen{height:auto;min-height:calc(100dvh - 82px);overflow:visible}
+ .hub-calendar:fullscreen{min-height:100dvh;overflow-y:auto}
+ .hub-layout{height:clamp(600px,calc(100dvh - 270px),790px);min-height:600px;flex:none;overflow:visible;align-items:stretch}
+ .hub-layout:has(.hub-month){height:auto;min-height:650px}
+ .hub-layout:has(.hub-month) .hub-grid{height:auto;overflow:visible}
+ .hub-layout:has(.hub-month) .hub-month{grid-template-rows:repeat(6,minmax(100px,auto));min-height:600px}
+ .hub-layout:has(.hub-month) .hub-agenda{min-height:650px;max-height:760px}
+ .hub-agenda-list,.hub-agenda-list.dense,.hub-agenda-list.very-dense{display:flex;flex-direction:column;overflow-y:auto;overflow-x:hidden;align-content:initial;gap:6px;padding:10px;scrollbar-width:thin}
+ .hub-agenda-list button{flex:0 0 auto;min-height:57px;justify-content:center;padding:7px 10px;gap:2px;overflow:visible}
+ .hub-agenda-list button strong{white-space:normal;overflow:visible;text-overflow:clip;display:block;line-height:1.25;font-size:12px}
+ .hub-agenda-list button small,.hub-agenda-list button span{white-space:normal;overflow:visible;line-height:1.2;font-size:10px}
+}

@@ -1,0 +1,74 @@
+.nexus-dashboard{padding:34px 0 44px;max-width:1500px;width:100%;color:var(--text)}
+.dashboard-intro{padding-bottom:25px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;gap:16px}
+.dashboard-intro h1{font:500 clamp(32px,3.2vw,50px)/1.15 var(--heading);letter-spacing:-.05em;color:var(--text-h);margin:13px 0 9px}
+.dashboard-intro h1 span{color:var(--terracotta)}.dashboard-intro p{font-size:13px;margin:0;color:var(--text)}.dashboard-sun{color:#c99a69;flex-shrink:0}
+.dashboard-highlights{display:grid;grid-template-columns:1.55fr 1fr 1.1fr;gap:13px;margin:22px 0 16px}
+.dashboard-highlight{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:5px;border:1px solid var(--border);border-radius:10px;padding:20px 23px;cursor:pointer;min-width:0;min-height:172px;transition:transform .15s ease}
+.dashboard-highlight:hover{transform:translateY(-2px)}.dashboard-highlight-label{display:flex;align-items:center;gap:9px;font-size:10px;letter-spacing:.12em;font-weight:750}
+.dashboard-highlight strong{font-size:43px;line-height:1.05;font-weight:550}.dashboard-highlight>span:not(.dashboard-highlight-label){font-size:13px}.dashboard-highlight small{font-size:11px;margin-top:auto;line-height:1.5;opacity:.83}
+.dashboard-highlight-schedule{background:#405b4b;color:#f2eee4}.dashboard-highlight-assigned{background:#bd7c65;color:#fff7ee}.dashboard-highlight-progress{background:#e5dcc7;color:#344239}
+.dashboard-feature-grid{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr);gap:15px;align-items:start}
+.dashboard-panel{border:1px solid var(--border);border-radius:11px;padding:19px 20px;background:var(--hero-bg);min-width:0}
+.dashboard-panel header{display:flex;align-items:center;justify-content:space-between;gap:12px;padding-bottom:14px;border-bottom:1px solid var(--border)}
+.dashboard-panel header>span:first-child{display:flex;align-items:center;gap:9px;font-weight:650;color:var(--text-h);font-size:15px}
+.dashboard-panel-subtitle{font-size:11px;color:var(--text);opacity:.8}.dashboard-panel header button{display:flex;align-items:center;gap:5px;background:none;border:0;color:var(--text);font-size:12px;cursor:pointer}
+.dashboard-agenda{background:color-mix(in srgb,var(--hero-bg) 87%,#8ca48b);padding-bottom:14px}
+.dashboard-agenda-list{display:flex;flex-direction:column;gap:5px;padding-top:14px}
+.dashboard-agenda-event{display:flex;flex-direction:column;align-items:flex-start;gap:3px;padding:10px 12px;border-left:3px solid;border-radius:5px;min-width:0}
+.dashboard-agenda-event.is-personal{border-left-color:#91a78d;background:color-mix(in srgb,#91a78d 20%,var(--hero-bg))}
+.dashboard-agenda-event.is-household{border-left-color:#c47e68;background:color-mix(in srgb,#c47e68 19%,var(--hero-bg))}
+.dashboard-agenda-event time,.dashboard-agenda-event span{font-size:11px;color:var(--text);opacity:.85}
+.dashboard-agenda-event strong{font-size:13px;font-weight:650;color:var(--text-h);line-height:1.25;overflow-wrap:anywhere}
+.dashboard-side-stack{display:grid;gap:15px}.dashboard-meal{background:color-mix(in srgb,var(--hero-bg) 77%,#d4b78d)}
+.dashboard-priorities{background:color-mix(in srgb,var(--hero-bg) 86%,#c47e68)}.dashboard-activity{background:color-mix(in srgb,var(--hero-bg) 84%,#91a78d)}
+.dashboard-items{display:flex;flex-direction:column}.dashboard-task{display:flex;flex-direction:column;gap:4px;padding:11px 0;border-bottom:1px solid var(--border);font-size:13px}
+.dashboard-task:last-child{border-bottom:0}.dashboard-task strong{font-weight:600;color:var(--text-h)}.dashboard-task small{font-size:11px;color:var(--text)}
+.dashboard-empty-meal{padding:19px 0 5px}.dashboard-empty-meal strong{font-size:18px;color:var(--text-h)}.dashboard-empty-meal p{font-size:12px;line-height:1.5}.dashboard-empty-meal button{display:flex;align-items:center;gap:7px;border:1px solid var(--border);border-radius:6px;padding:9px 12px;background:var(--hero-bg);color:var(--text-h);cursor:pointer}
+.dashboard-work-footer{display:flex;gap:16px;flex-wrap:wrap;border-top:1px solid var(--border);padding-top:13px;margin-top:12px;font-size:11px}
+.dashboard-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-top:17px;padding:15px 0}.dashboard-actions>span{font-size:10px;letter-spacing:.14em;font-weight:750;margin-right:7px}.dashboard-actions button{display:flex;align-items:center;gap:7px;border:1px solid var(--border);border-radius:7px;padding:10px 13px;background:var(--hero-bg);color:var(--text-h);cursor:pointer;font-size:12px}
+.dashboard-muted{font-size:13px;color:var(--text);opacity:.8;padding:13px 0}.dashboard-warning{color:var(--terracotta)}
+@media(max-width:950px){.dashboard-highlights{grid-template-columns:repeat(2,minmax(0,1fr))}.dashboard-highlight-schedule{grid-column:1/-1}.dashboard-feature-grid{grid-template-columns:1fr}}
+@media(max-width:550px){.nexus-dashboard{padding-top:22px}.dashboard-highlights{grid-template-columns:1fr}.dashboard-highlight-schedule{grid-column:auto}.dashboard-highlight{min-height:120px;padding:15px}.dashboard-panel{padding:15px}.dashboard-intro h1{font-size:32px}}
+
+/* Light theme: warm neutral surfaces, restrained accent color, readable event cards. */
+[data-theme="light"] .nexus-dashboard {
+  --dashboard-surface: #faf8f1;
+  --dashboard-ink: #29352d;
+  --dashboard-secondary: #59675a;
+  --dashboard-rule: #d6d8cb;
+}
+[data-theme="light"] .dashboard-highlight {border-color:#d6d8cb;box-shadow:0 2px 8px rgba(43,54,43,.035)}
+[data-theme="light"] .dashboard-highlight-schedule {background:#dce4d8;color:#293b30}
+[data-theme="light"] .dashboard-highlight-assigned {background:#eedbd0;color:#684536}
+[data-theme="light"] .dashboard-highlight-progress {background:#e7e5d8;color:#354439}
+[data-theme="light"] .dashboard-highlight-label {color:inherit;opacity:.87}
+[data-theme="light"] .dashboard-highlight small {opacity:.9}
+[data-theme="light"] .dashboard-panel {background:var(--dashboard-surface);border-color:var(--dashboard-rule);color:var(--dashboard-ink)}
+[data-theme="light"] .dashboard-agenda {background:#faf8f1}
+[data-theme="light"] .dashboard-meal {background:#f5eee2}
+[data-theme="light"] .dashboard-priorities {background:#faf8f1}
+[data-theme="light"] .dashboard-activity {background:#eef1e8}
+[data-theme="light"] .dashboard-panel header {border-bottom-color:var(--dashboard-rule)}
+[data-theme="light"] .dashboard-panel header>span:first-child,
+[data-theme="light"] .dashboard-panel header button,
+[data-theme="light"] .dashboard-task strong,
+[data-theme="light"] .dashboard-empty-meal strong {color:var(--dashboard-ink)}
+[data-theme="light"] .dashboard-panel-subtitle,
+[data-theme="light"] .dashboard-task small,
+[data-theme="light"] .dashboard-muted,
+[data-theme="light"] .dashboard-empty-meal p {color:var(--dashboard-secondary);opacity:1}
+[data-theme="light"] .dashboard-agenda-event.is-personal {background:#e8eee6;border-left-color:#829b82}
+[data-theme="light"] .dashboard-agenda-event.is-household {background:#f3e6dd;border-left-color:#c47e68}
+[data-theme="light"] .dashboard-agenda-event time,
+[data-theme="light"] .dashboard-agenda-event span {color:#5b675c;opacity:1}
+[data-theme="light"] .dashboard-agenda-event strong {color:#29352d}
+[data-theme="light"] .dashboard-empty-meal button,
+[data-theme="light"] .dashboard-actions button {background:#fffdf7;color:#29352d;border-color:#cbd0c3}
+[data-theme="light"] .dashboard-empty-meal button:hover,
+[data-theme="light"] .dashboard-actions button:hover {background:#e9eee4}
+[data-theme="light"] .dashboard-work-footer {border-top-color:var(--dashboard-rule);color:var(--dashboard-secondary)}
+
+
+/* Stage 15: countdown should not dominate the household dashboard. */
+.nexus-dashboard>.nexus-countdowns{margin:12px 0 18px}
+.nexus-dashboard>.nexus-countdowns .nexus-countdown-card{max-width:none}
