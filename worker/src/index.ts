@@ -46,6 +46,98 @@ app.get("/api/me", async (c) => {
   });
 });
 
+// Universal household calendar people. A person is a calendar source, not a Nexus login.
+// All endpoints are scoped by the authenticated account ID.
+const safeColor = (value: unknown) => typeof value === "string" && /^#[0-9a-fA-F]{6}$/.test(value) ? value : "#91A78D";
+const safeDate = (value: unknown) => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) ? value : null;
+app.get("/api/hub/people", async c => {
+  const user = await identity(c); if (!user) return c.json({error:"Unauthorized"},401);
+  const result = await c.env.DB.prepare("SELECT id,name,color,email FROM calendar_people WHERE user_id=? ORDER BY created_at,id").bind(user.id).all();
+  return c.json(result.results);
+});
+app.post("/api/hub/people", async c => {
+  const user = await identity(c); if (!user) return c.json({error:"Unauthorized"},401);
+  if (!c.env.CALENDAR_ENCRYPTION_KEY) return c.json({error:"Encryption key missing"},503);
+  const b = await c.req.json().catch(()=>null) as Record<string,unknown>|null;
+  const name = typeof b?.name === "string" ? b.name.trim() : "";
+  const email = typeof b?.email === "string" ? b.email.trim() : "";
+  const password = typeof b?.password === "string" ? b.password : "";
+  if (!name || name.length>80 || !email.includes("@") || email.length>254 || !password || password.length>256) return c.json({error:"Invalid person or Apple Account credentials"},400);
+  try { await getICloudEvents(email,password,new Date(),new Date(Date.now()+86400000)); }
+  catch { return c.json({error:"Unable to verify iCloud app-specific password"},400); }
+  const encrypted = await encryptCalendarPassword(password,c.env.CALENDAR_ENCRYPTION_KEY);
+  const id = crypto.randomUUID();
+  await c.env.DB.prepare("INSERT INTO calendar_people(id,user_id,name,color,email,encrypted_password) VALUES(?,?,?,?,?,?)")
+    .bind(id,user.id,name,safeColor(b?.color),email,encrypted).run();
+  return c.json({id,name,color:safeColor(b?.color),email},201);
+});
+app.patch("/api/hub/people/:id", async c => {
+  const user=await identity(c); if(!user) return c.json({error:"Unauthorized"},401);
+  const b=await c.req.json().catch(()=>null) as Record<string,unknown>|null;
+  const name=typeof b?.name === "string" ? b.name.trim() : "";
+  if(!name || name.length>80) return c.json({error:"Invalid name"},400);
+  const result=await c.env.DB.prepare("UPDATE calendar_people SET name=?,color=? WHERE id=? AND user_id=?")
+    .bind(name,safeColor(b?.color),c.req.param("id"),user.id).run();
+  if(!result.meta.changes) return c.json({error:"Not found"},404);
+  return c.json({ok:true});
+});
+app.delete("/api/hub/people/:id",async c=>{
+  const user=await identity(c); if(!user) return c.json({error:"Unauthorized"},401);
+  await c.env.DB.prepare("DELETE FROM calendar_people WHERE id=? AND user_id=?").bind(c.req.param("id"),user.id).run();
+  return c.json({ok:true});
+});
+app.get("/api/hub/events",async c=>{
+  const user=await identity(c); if(!user) return c.json({error:"Unauthorized"},401);
+  const from=new Date(c.req.query("from")||""); const to=new Date(c.req.query("to")||"");
+  if(!Number.isFinite(from.getTime())||!Number.isFinite(to.getTime())||to<=from||to.getTime()-from.getTime()>65*86400000) return c.json({error:"Invalid range"},400);
+  c.header("Cache-Control","private, no-store");
+  const people=await c.env.DB.prepare("SELECT id,name,color,email,encrypted_password FROM calendar_people WHERE user_id=?").bind(user.id).all<{id:string;name:string;color:string;email:string;encrypted_password:string}>();
+  if(!people.results.length) return c.json({events:[],calendars:[],errors:[]});
+  if(!c.env.CALENDAR_ENCRYPTION_KEY) return c.json({error:"Encryption key missing"},503);
+  const key=c.env.CALENDAR_ENCRYPTION_KEY;
+  const results=await Promise.allSettled(people.results.map(async p=>{
+    const password=await decryptCalendarPassword(p.encrypted_password,key);
+    return {person:p,...await getICloudEvents(p.email,password,from,to)};
+  }));
+  const events:unknown[]=[];const calendars:unknown[]=[];const errors:string[]=[];
+  results.forEach((result,i)=>{
+    if(result.status==="rejected") {errors.push(people.results[i].name);return;}
+    const {person}=result.value;
+    events.push(...result.value.events.map(e=>({...e,id:`${person.id}:${e.id}`,calendarId:`${person.id}:${e.calendarId}`,personId:person.id})));
+    calendars.push(...result.value.calendars.map(cal=>({...cal,id:`${person.id}:${cal.id}`,personId:person.id})));
+  });
+  return c.json({events,calendars,errors});
+});
+app.get("/api/hub/tasks",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const rows=await c.env.DB.prepare("SELECT id,title,done,assigned_person_id AS assignedPersonId,due_date AS dueDate FROM household_tasks WHERE user_id=? ORDER BY done,created_at DESC").bind(user.id).all();return c.json(rows.results);
+});
+app.post("/api/hub/tasks",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const b=await c.req.json().catch(()=>null) as Record<string,unknown>|null;
+  const title=typeof b?.title==="string"?b.title.trim():"";if(!title||title.length>240)return c.json({error:"Invalid title"},400);
+  const assigned=typeof b?.assignedPersonId==="string"?b.assignedPersonId:null;
+  if(assigned){const p=await c.env.DB.prepare("SELECT id FROM calendar_people WHERE id=? AND user_id=?").bind(assigned,user.id).first();if(!p)return c.json({error:"Unknown person"},400);}
+  const id=crypto.randomUUID();const due=safeDate(b?.dueDate);
+  await c.env.DB.prepare("INSERT INTO household_tasks(id,user_id,title,assigned_person_id,due_date) VALUES(?,?,?,?,?)").bind(id,user.id,title,assigned,due).run();return c.json({id,title,done:0,assignedPersonId:assigned,dueDate:due},201);
+});
+app.patch("/api/hub/tasks/:id",async c=>{
+  const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);
+  const b=await c.req.json().catch(()=>null) as Record<string,unknown>|null;
+  if(typeof b?.done!=="boolean")return c.json({error:"Invalid state"},400);
+  const result=await c.env.DB.prepare("UPDATE household_tasks SET done=? WHERE id=? AND user_id=?").bind(b.done?1:0,c.req.param("id"),user.id).run();
+  return result.meta.changes?c.json({ok:true}):c.json({error:"Not found"},404);
+});
+app.delete("/api/hub/tasks/:id",async c=>{const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);await c.env.DB.prepare("DELETE FROM household_tasks WHERE id=? AND user_id=?").bind(c.req.param("id"),user.id).run();return c.json({ok:true});});
+app.get("/api/hub/meals",async c=>{const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);const rows=await c.env.DB.prepare("SELECT id,meal_date AS mealDate,meal_type AS mealType,title,notes FROM meal_plan WHERE user_id=? ORDER BY meal_date,meal_type").bind(user.id).all();return c.json(rows.results);});
+app.post("/api/hub/meals",async c=>{
+ const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);const b=await c.req.json().catch(()=>null) as Record<string,unknown>|null;
+ const date=safeDate(b?.mealDate),type=b?.mealType,title=typeof b?.title==="string"?b.title.trim():"",notes=typeof b?.notes==="string"?b.notes.trim():"";
+ if(!date||!['Breakfast','Lunch','Dinner','Snack'].includes(String(type))||!title||title.length>180||notes.length>2000)return c.json({error:"Invalid meal"},400);
+ const id=crypto.randomUUID();await c.env.DB.prepare("INSERT INTO meal_plan(id,user_id,meal_date,meal_type,title,notes) VALUES(?,?,?,?,?,?)").bind(id,user.id,date,type,title,notes).run();return c.json({id,mealDate:date,mealType:type,title,notes},201);
+});
+app.delete("/api/hub/meals/:id",async c=>{const user=await identity(c);if(!user)return c.json({error:"Unauthorized"},401);await c.env.DB.prepare("DELETE FROM meal_plan WHERE id=? AND user_id=?").bind(c.req.param("id"),user.id).run();return c.json({ok:true});});
+
 app.get("/api/status", async (c) => {
   const db = drizzle(c.env.DB);
   const result = await db.get<{ value: number }>(sql`SELECT 1 AS value`);

@@ -198,3 +198,53 @@
 .hd-days.month .hd-event { flex:0 0 auto; min-height:0; padding:2px 4px; line-height:1.15; }
 .hd-days.month .hd-more { flex:0 0 auto; font-weight:700; }
 @media(max-width:850px){.hd-days.month{height:540px;min-height:540px}}
+
+
+/* Readable single-column agenda for wall displays. Keep existing fitted rows. */
+@media (min-width: 851px) {
+  .hd-agenda-list { grid-template-columns: minmax(0, 1fr); }
+  .hd-agenda-event { padding: 5px 11px; }
+  .hd-agenda-time { font-size: 12px; line-height: 1.25; }
+  .hd-agenda-time svg { width: 13px; height: 13px; }
+  .hd-agenda-event h3 { font-size: 15px; line-height: 1.25; margin: 4px 0 1px; -webkit-line-clamp: 2; }
+  .hd-agenda-event > span { font-size: 11px; line-height: 1.2; }
+  /* Busy days still get smaller typography to keep all events visible. */
+  .hd-agenda-compact .hd-agenda-event { padding: 3px 9px; }
+  .hd-agenda-compact .hd-agenda-event h3 { font-size: 14px; margin: 2px 0 0; -webkit-line-clamp: 1; }
+  .hd-agenda-compact .hd-agenda-time { font-size: 11px; }
+  .hd-agenda-compact .hd-agenda-event > span { font-size: 10px; }
+  .hd-agenda-dense .hd-agenda-event { padding: 2px 8px; }
+  .hd-agenda-dense .hd-agenda-event h3 { font-size: 12px; margin: 0; -webkit-line-clamp: 1; }
+  .hd-agenda-dense .hd-agenda-time { font-size: 10px; }
+  .hd-agenda-dense .hd-agenda-event > span { font-size: 9px; }
+}
+
+/* Size agenda typography to the actual card height, not just the viewport.
+   A day with two entries can use larger type; a busy day stays compact. */
+@media (min-width: 851px) {
+  .hd-agenda-list .hd-agenda-event {
+    container-type: size;
+    justify-content: center;
+    padding: clamp(5px, 1cqw, 12px);
+  }
+  .hd-agenda-list .hd-agenda-event h3,
+  .hd-agenda-compact .hd-agenda-event h3,
+  .hd-agenda-dense .hd-agenda-event h3 {
+    font-size: clamp(13px, 7cqh, 18px);
+    line-height: 1.24;
+    margin: clamp(2px, 1cqh, 6px) 0;
+    -webkit-line-clamp: 2;
+  }
+  .hd-agenda-list .hd-agenda-event .hd-agenda-time,
+  .hd-agenda-compact .hd-agenda-time,
+  .hd-agenda-dense .hd-agenda-time {
+    font-size: clamp(11px, 5cqh, 14px);
+    line-height: 1.2;
+  }
+  .hd-agenda-list .hd-agenda-event > span,
+  .hd-agenda-compact .hd-agenda-event > span,
+  .hd-agenda-dense .hd-agenda-event > span {
+    font-size: clamp(10px, 4.5cqh, 12px);
+    line-height: 1.2;
+  }
+}

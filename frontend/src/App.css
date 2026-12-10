@@ -162,3 +162,11 @@
 @media(max-width:430px) { .hero h1 { font-size:36px; }.hero-summary { gap:20px; }.summary-stat { gap:7px; }.summary-stat strong { font-size:25px; }.summary-stat span { font-size:11px; }.site-header { padding:0 15px; }.header-identity { display:none; } }
 
 /* Dedicated wall display: bookmark /home-display?wall=1 */
+/* Mobile navigation: horizontally scrollable rather than crushing all destinations. */
+@media(max-width:780px){
+ .sidebar{overflow:hidden}
+ .sidebar-links{display:flex;justify-content:flex-start;gap:6px;overflow-x:auto;scrollbar-width:thin;-webkit-overflow-scrolling:touch;padding-bottom:4px}
+ .sidebar-links button{flex:0 0 auto;min-width:84px;padding:10px 8px;white-space:nowrap}
+ .main-content{min-width:0;padding:0 12px}
+ .header-actions{gap:7px}
+}

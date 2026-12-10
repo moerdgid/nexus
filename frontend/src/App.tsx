@@ -5,8 +5,8 @@ import LinkCategory from './components/LinkCategory.tsx'
 import Sidebar from './components/Sidebar.tsx'
 import Login from './components/Login.tsx'
 import BookmarkManager from './components/BookmarkManager.tsx'
-import Calendar from './components/Calendar.tsx'
-import HomeDisplay from './components/HomeDisplay.tsx'
+import HouseholdTools from './components/HouseholdTools.tsx'
+import HouseholdCalendar from './components/HouseholdCalendar.tsx'
 import type { BookmarkCategory } from './types/bookmarks.ts'
 
 type UserProfile = { id: string; email: string; displayName: string | null; isAdministrator: boolean }
@@ -25,8 +25,8 @@ function scheduledTheme(date: Date): 'light' | 'dark' {
 
 function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>(() => localStorage.getItem('theme') === 'dark' ? 'dark' : 'light')
-    const routes: Record<string, string> = { '/': 'Home', '/calendar': 'Calendar', '/home-display': 'Home Display', '/projects': 'Projects', '/services': 'Services', '/fulcrum': 'Fulcrum', '/bookmarks': 'Bookmarks' }
-  const paths: Record<string, string> = Object.fromEntries(Object.entries(routes).map(([path, name]) => [name, path]))
+    const routes: Record<string, string> = { '/': 'Home', '/calendar': 'Calendar', '/home-display': 'Calendar', '/tasks': 'To-do List', '/meals': 'Meals', '/projects': 'Projects', '/services': 'Services', '/fulcrum': 'Fulcrum', '/bookmarks': 'Bookmarks' }
+  const paths: Record<string, string> = { ...Object.fromEntries(Object.entries(routes).map(([path, name]) => [name, path])), 'Calendar': '/calendar' }
   const [activePage, setActivePage] = useState(() => routes[window.location.pathname.replace(/\/$/, '') || '/'] || 'Home')
   const navigate = (page: string) => {
     window.history.pushState({}, '', (paths[page] || '/'))
@@ -44,14 +44,14 @@ function App() {
   const [bookmarkCategories, setBookmarkCategories] = useState<BookmarkCategory[]>([])
   const [bookmarkError, setBookmarkError] = useState('')
 
-  // Only fullscreen Home Display follows estimated daylight. All other pages
+  // Only fullscreen Calendar follows estimated daylight. All other pages
   // retain the user's saved theme, including after a browser refresh.
   const [homeFullscreen, setHomeFullscreen] = useState(false)
   const [daylightTheme, setDaylightTheme] = useState<'light' | 'dark'>(() => scheduledTheme(new Date()))
   useEffect(() => {
     let timer: number | undefined
     const sync = () => {
-      const active = !!document.fullscreenElement && activePage === 'Home Display'
+      const active = !!document.fullscreenElement && activePage === 'Calendar'
       setHomeFullscreen(active)
       if (timer !== undefined) window.clearInterval(timer)
       if (active) {
@@ -132,7 +132,7 @@ function App() {
         <div className="app-body">
           <Sidebar activePage={activePage} onPageChange={navigate} />
           <main className="main-content">
-            {!['Calendar', 'Home Display'].includes(activePage) && <section className="hero" aria-labelledby="page-title">
+            {!['Calendar', 'To-do List', 'Meals'].includes(activePage) && <section className="hero" aria-labelledby="page-title">
               <div className="hero-copy">
                 <div className="eyebrow">YOUR WORKSPACE</div>
                 <h1 id="page-title">{pageTitle}</h1>
@@ -149,11 +149,11 @@ function App() {
                 <div className="summary-stat"><strong>{linkCount}</strong><span>{linkCount === 1 ? 'Saved link' : 'Saved links'}</span></div>
               </div>
             </section>}
-            {!['Calendar', 'Home Display'].includes(activePage) && <div className="section-bar">
+            {!['Calendar', 'To-do List', 'Meals'].includes(activePage) && <div className="section-bar">
               <div className="section-bar-title"><span>{isManaging ? 'Edit your bookmarks' : activePage === 'Home' ? 'Saved bookmarks' : activePage}</span></div>
               <span className="section-meta">{bookmarkCategories.length} categories <span className="meta-separator">·</span> {linkCount} links</span>
             </div>}
-            {activePage === 'Calendar' ? <Calendar theme={effectiveTheme} displayName={user.displayName} /> : activePage === 'Home Display' ? <HomeDisplay theme={effectiveTheme} personalOwner={/^maggie(?:\s|$)/i.test(user.displayName || "") ? "maggie" : "gideon"} personalName={user.displayName || "User"} /> : isManaging ? <BookmarkManager categories={bookmarkCategories} onChanged={loadBookmarks} /> : activePage === 'Home' ? <>
+            {activePage === 'Calendar' ? <HouseholdCalendar theme={effectiveTheme} /> : activePage === 'To-do List' ? <HouseholdTools mode="tasks" /> : activePage === 'Meals' ? <HouseholdTools mode="meals" /> : isManaging ? <BookmarkManager categories={bookmarkCategories} onChanged={loadBookmarks} /> : activePage === 'Home' ? <>
               {bookmarkError && <p className="inline-error" role="alert">{bookmarkError}</p>}
               {bookmarkCategories.length ? <div className="category-grid">{bookmarkCategories.map((category, index) => <LinkCategory key={category.id} title={category.name} links={category.links} index={index + 1} />)}</div> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Start your collection</h2><p>Build your directory by adding a category and a few favorite links.</p><button className="text-action" onClick={() => navigate('Bookmarks')}>Create your first category <ArrowUpRight size={16} /></button></div>}
             </> : <div className="empty-state"><Bookmark size={34} strokeWidth={1.5} /><h2>Coming soon</h2><p>This part of Nexus is reserved for a future update. Your bookmarks are waiting on Home.</p><button className="text-action" onClick={() => navigate('Home')}>Back to Home <ArrowUpRight size={16} /></button></div>}
