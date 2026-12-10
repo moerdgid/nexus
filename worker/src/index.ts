@@ -264,10 +264,15 @@ app.get("/api/home-calendar/events", async (c) => {
         500
       );
     }
+    // The authenticated account owns the primary connection. Never assume
+    // every account belongs to Gideon; keep the second connection scoped to
+    // this same authenticated Nexus account.
+    const ownOwner = person.email.toLowerCase() === c.env.ADMIN_EMAIL?.toLowerCase() ? "gideon" : "maggie";
+    const otherOwner = ownOwner === "gideon" ? "maggie" : "gideon";
     const connections = [
-      own && { owner: "gideon", email: own.email, password: own.password },
+      own && { owner: ownOwner, email: own.email, password: own.password },
       other && {
-        owner: "maggie",
+        owner: otherOwner,
         email: other.email,
         password: await decryptCalendarPassword(
           other.encrypted_password,
@@ -319,7 +324,7 @@ const events: Array<ICloudEvent & { owner: string }> = []
       events,
       calendars,
       errors,
-      connected: { gideon: !!own, maggie: !!other },
+      connected: { gideon: ownOwner === "gideon" ? !!own : !!other, maggie: ownOwner === "maggie" ? !!own : !!other },
     });
   } catch (error) {
     console.error(

@@ -187,12 +187,13 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
   personalName?: string;
 }) {
   const personal = mode === "personal";
+  const otherOwner: Owner = personalOwner === "gideon" ? "maggie" : "gideon";
   const [now, setNow] = useState(new Date());
   const [cursor, setCursor] = useState(new Date());
   const [selected, setSelected] = useState(todayKey);
   const [followToday, setFollowToday] = useState(true);
   const [view, setView] = useState<"month" | "week">(() =>
-    localStorage.getItem(personal ? "nexus-calendar-view" : "nexus-home-view") === "week" ? "week" : "month",
+    localStorage.getItem(personal ? "nexus-calendar-view" : "nexus-home-view") === "month" ? "month" : "week",
   );
   const [owners, setOwners] = useState<Owner[]>(["gideon", "maggie"]);
   const [hidden, setHidden] = useState<string[]>([]);
@@ -313,7 +314,7 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
     Promise.all(
       (["gideon", "maggie"] as Owner[]).map(async (owner) => {
         const response = await fetch(
-          owner === "gideon"
+          owner === personalOwner
             ? "/api/calendar/connection"
             : "/api/home-calendar/connection",
           { credentials: "include" },
@@ -328,7 +329,7 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
         setConnections(Object.fromEntries(items) as Record<Owner, Connection>),
       )
       .catch(() => {});
-  }, [settings, revision]);
+  }, [settings, revision, personalOwner]);
   const toggleOwner = (owner: Owner) =>
     setOwners((old) =>
       old.includes(owner) ? old.filter((x) => x !== owner) : [...old, owner],
@@ -442,7 +443,7 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
   const disconnectMaggie = async () => {
     if (
       !window.confirm(
-        "Disconnect Maggie’s iCloud calendar from this Nexus account?",
+        "Disconnect second calendar’s iCloud calendar from this Nexus account?",
       )
     )
       return;
@@ -706,7 +707,7 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
                     >
                       <span className="hd-date">{day.getDate()}</span>
                       <div className="hd-event-list">
-                        {items.slice(0,4)
+                        {items.slice(0,2)
                           .map((event) => (
                             <span
                               key={event.id}
@@ -718,9 +719,9 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
                               <span>{event.title}</span>
                             </span>
                           ))}
-                        {items.length>4 && (
+                        {items.length>2 && (
                           <small className="hd-more">
-                            +{items.length-4} more
+                            +{items.length-2} more
                           </small>
                         )}
                       </div>
@@ -782,8 +783,8 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
             )}
           </div>
           <div className="hd-agenda-bottom">
-            <span className={`hd-person-dot ${personal ? personalOwner : "gideon"}`} /> {personal ? personalName : "Gideon"}
-            {!personal && <><span className="hd-person-dot maggie" /> Maggie</>}
+            <span className={`hd-person-dot ${personal ? personalOwner : "gideon"}`} /> {personal ? personalName : ownerName(personalOwner)}
+            {!personal && <><span className={`hd-person-dot ${otherOwner}`} /> {ownerName(otherOwner)}</>}
           </div>
         </aside>
       </div>
@@ -808,25 +809,25 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
             </button>
           </div>
           <p>
-            {personal ? "Your personal iCloud calendars are read-only." : "This display uses your saved iCloud connection and Maggie’s connection, with her permission. Both calendars are read-only."}
+            {personal ? "Your personal iCloud calendars are read-only." : "This display uses your iCloud connection and any second calendar connected to your account. Both are read-only."}
           </p>
           <div className="hd-connection">
-            <strong>{personal ? personalName : "Gideon"}</strong>
+            <strong>{personalName}</strong>
             <span>
-              {connections.gideon.connected
-                ? `Connected · ${connections.gideon.email || "iCloud"}`
+              {connections[personalOwner].connected
+                ? `Connected · ${connections[personalOwner].email || "iCloud"}`
                 : "Not connected · Set up under Calendar"}
             </span>
           </div>
           {!personal && <div className="hd-connection">
-            <strong>Maggie</strong>
+            <strong>{ownerName(otherOwner)}</strong>
             <span>
-              {connections.maggie.connected
-                ? `Connected · ${connections.maggie.email || "iCloud"}`
+              {connections[otherOwner].connected
+                ? `Connected · ${connections[otherOwner].email || "iCloud"}`
                 : "Not connected"}
             </span>
           </div>}
-          {!personal && (!connections.maggie.connected ? (
+          {!personal && (!connections[otherOwner].connected ? (
             <div className="hd-connect-form">
               <label>
                 Apple Account email
@@ -835,7 +836,7 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
                   autoComplete="username"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Maggie's Apple Account"
+                  placeholder={`${ownerName(otherOwner)}’s Apple Account`}
                 />
               </label>
               <label>
@@ -852,7 +853,7 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
                 disabled={busy || !email || !password}
                 onClick={() => void saveMaggie()}
               >
-                {busy ? "Connecting…" : "Connect Maggie’s calendar"}
+                {busy ? "Connecting…" : "Connect second calendar"}
               </button>
             </div>
           ) : (
@@ -861,10 +862,10 @@ export default function HomeDisplay({ theme, mode = "household", personalOwner =
               disabled={busy}
               onClick={() => void disconnectMaggie()}
             >
-              Disconnect Maggie
+              Disconnect second calendar
             </button>
           ))}
-          {personal && !connections.gideon.connected && <div className="hd-connect-form">
+          {personal && !connections[personalOwner].connected && <div className="hd-connect-form">
             <label>Apple Account email<input type="email" autoComplete="username" value={email} onChange={e => setEmail(e.target.value)} /></label>
             <label>App-specific password<input type="password" autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
             <button disabled={busy || !email || !password} onClick={() => void saveMaggie()}>{busy ? "Connecting…" : "Connect my iCloud"}</button>

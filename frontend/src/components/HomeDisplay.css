@@ -189,3 +189,12 @@
   .hd-agenda-dense .hd-agenda-event h3 { font-size: 11px; margin: 0; -webkit-line-clamp: 1; }
   .hd-agenda-dense .hd-agenda-time { font-size: 9px; }
 }
+
+/* Month view: cap rows and keep every day within its tile. The +N indicator
+   selects the day, revealing all events in the adjacent agenda. */
+.hd-days.month { grid-template-rows:repeat(6,minmax(0,1fr)); height:min(69vh,770px); min-height:540px; }
+.hd-days.month .hd-day { overflow:hidden; gap:4px; padding:6px 6px; }
+.hd-days.month .hd-event-list { overflow:hidden; gap:2px; flex:1; }
+.hd-days.month .hd-event { flex:0 0 auto; min-height:0; padding:2px 4px; line-height:1.15; }
+.hd-days.month .hd-more { flex:0 0 auto; font-weight:700; }
+@media(max-width:850px){.hd-days.month{height:540px;min-height:540px}}
